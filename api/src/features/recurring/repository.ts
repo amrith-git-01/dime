@@ -1,5 +1,6 @@
 import { all, first, newId, nowIso, run, stmt } from '../../core/db';
 import type { Db } from '../../core/db';
+import { notScheduledSql } from '../transactions/scheduled';
 import type { RecurringRow } from './schemas';
 
 /** Every query is scoped by `user_id`, except the cron's `listDue` (it serves all users, then acts per item owner). */
@@ -115,23 +116,27 @@ export interface PostedRow {
   deleted_at: string | null;
 }
 
-/** Every transaction a recurring item posted in `[from, to)`, deleted ones included (a deleted one marks a skipped occurrence). */
-export function listPostedIn(db: Db, userId: string, range: { from: string; to: string }): Promise<PostedRow[]> {
+/**
+ * Every transaction a recurring item posted in `[from, to)`, deleted ones included (a deleted one marks a skipped occurrence). A live
+ * scheduled row (dated after `today`, the user's local today) is not a posting yet.
+ */
+export function listPostedIn(db: Db, userId: string, range: { from: string; to: string }, today: string): Promise<PostedRow[]> {
   return all<PostedRow>(
     db,
     `SELECT id, recurring_item_id, recurring_occurrence, amount, transaction_at, deleted_at FROM transactions
-     WHERE user_id = ? AND recurring_item_id IS NOT NULL AND transaction_at >= ? AND transaction_at < ?`,
-    [userId, range.from, range.to],
+     WHERE user_id = ? AND recurring_item_id IS NOT NULL AND transaction_at >= ? AND transaction_at < ?
+       AND (deleted_at IS NOT NULL OR ${notScheduledSql('?', undefined, 'transactions')})`,
+    [userId, range.from, range.to, today],
   );
 }
 
-/** The months (`YYYY-MM`) that hold live transactions of the item (at most 36, newest first): where its budget status matters. */
-export async function postedMonths(db: Db, userId: string, itemId: string): Promise<string[]> {
+/** The months (`YYYY-MM`) that hold live, non-scheduled transactions of the item (at most 36, newest first): where its budget status matters. */
+export async function postedMonths(db: Db, userId: string, itemId: string, today: string): Promise<string[]> {
   const rows = await all<{ month_key: string | null; transaction_at: string }>(
     db,
     `SELECT DISTINCT month_key, CASE WHEN month_key IS NULL THEN transaction_at END AS transaction_at FROM transactions
-     WHERE user_id = ? AND recurring_item_id = ? AND deleted_at IS NULL ORDER BY month_key DESC LIMIT 36`,
-    [userId, itemId],
+     WHERE user_id = ? AND recurring_item_id = ? AND deleted_at IS NULL AND ${notScheduledSql('?', undefined, 'transactions')} ORDER BY month_key DESC LIMIT 36`,
+    [userId, itemId, today],
   );
   return rows.map((r) => r.month_key ?? r.transaction_at.slice(0, 7));
 }

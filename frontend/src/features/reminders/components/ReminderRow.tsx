@@ -14,7 +14,6 @@ import { createThemedStyles, useTheme } from "@/theme";
 
 import type { Reminder } from "../types";
 import { canNudge, canPayNow } from "../utils/reminderActions";
-import { exceedsPayLimit, PAY_LIMIT_LABEL } from "../utils/payLinks";
 import {
   dueLabel,
   formatCadenceLabel,
@@ -23,6 +22,7 @@ import {
 import {
   formatClosedLine,
   markDoneLabel,
+  payLimitHint,
   reminderAccessibilityLabel,
 } from "../utils/reminderLabels";
 
@@ -36,7 +36,7 @@ export type ReminderRowProps = {
   highlighted?: boolean;
   /** An action on this row is running. */
   busy?: boolean;
-  /** Tap on the row: open the editor (list) or the list (compact). */
+  /** Tap on the row: open the editor (list) or the reminder's detail screen (compact). */
   onPress: (reminder: Reminder) => void;
   /** `transactionId` set: the "Looks paid" suggestion was accepted. */
   onMarkDone?: (reminder: Reminder, transactionId?: string) => void;
@@ -121,15 +121,7 @@ export const ReminderRow = memo(function ReminderRow({
   const compact = variant === "compact";
   const Icon = isReceive ? ArrowDownLeft : ArrowUpRight;
   const repeats = reminder.cadence !== "none";
-  // An amount above the payment limit has no Pay now / QR code: say so instead of leaving it out silently.
-  const limitHint =
-    isOpen && exceedsPayLimit(reminder.amount)
-      ? isReceive
-        ? `QR codes work up to ${PAY_LIMIT_LABEL}, so a nudge for this amount has no QR code.`
-        : reminder.upi_id
-          ? `Pay now works up to ${PAY_LIMIT_LABEL}. Use your UPI app for this one.`
-          : null
-      : null;
+  const limitHint = payLimitHint(reminder);
 
   const subtitle = isOpen
     ? reminderSubtitle(reminder, today)

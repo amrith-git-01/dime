@@ -16,6 +16,7 @@ import { useManualAddTransactionForm } from "@/features/transactions/hooks/useMa
 import { useStaleTransactionHandler } from "@/features/transactions/hooks/useStaleTransactionHandler";
 import { useUpdateTransactionMutation } from "@/features/transactions/hooks/useUpdateTransactionMutation";
 import { isTransactionStaleError } from "@/features/transactions/utils/staleError";
+import { scheduledDayOfInstant, scheduledToastMessage } from "@/features/transactions/utils/scheduled";
 import { buildTransactionPatch, patchHasChanges } from "@/features/transactions/utils/transactionPatch";
 import type { TransactionKind } from "@/features/transactions/types";
 import {
@@ -28,6 +29,7 @@ import { useSessionUserId } from "@/hooks/useSessionUserId";
 import { triggerHaptic } from "@/lib/haptics/nativeHaptics";
 import type { MainStackParamList } from "@/navigation/types";
 import { mergeDateWithTime } from "@/utils/dateTime";
+import { MIN_TRANSACTION_DATE, maxTransactionDate } from "@/utils/dates";
 
 type EditRoute = RouteProp<MainStackParamList, "EditTransaction">;
 
@@ -202,6 +204,8 @@ export function useEditTransactionScreenModel() {
     DateTimePickerAndroid.open({
       value: transactionAt,
       mode: "date",
+      minimumDate: MIN_TRANSACTION_DATE,
+      maximumDate: maxTransactionDate(),
       onChange: (_event, date) => {
         if (date) {
           setTransactionAt((prev) => mergeDateWithTime(date, prev));
@@ -274,10 +278,14 @@ export function useEditTransactionScreenModel() {
         body,
         original: transaction,
       });
+      const scheduledDay = scheduledDayOfInstant(payload.transaction_at);
       showToast(
         result.status === "queued"
           ? { variant: "info", message: "Saved offline. It will sync when you're back online." }
-          : { variant: "success", message: "Transaction updated" },
+          : {
+              variant: "success",
+              message: scheduledDay ? scheduledToastMessage(scheduledDay) : "Transaction updated",
+            },
       );
       navigation.goBack();
     } catch (error) {

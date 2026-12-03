@@ -151,7 +151,7 @@ describe('transactions: idempotency identities and payee_key', () => {
 
   it('findPossibleDuplicate: same type, amount, payee and local day; never itself, deleted rows or other days', async () => {
     const first = await insertTransaction(testDb(), row({ payment_hash: null }));
-    const probe = { type: 'debit', amountCents: 1050, payeeKey: 'swiggy', localDate: '2026-10-04' };
+    const probe = { type: 'debit', amountCents: 1050, payeeKey: 'swiggy', localDate: '2026-10-04', today: '2026-12-31' };
     expect(await findPossibleDuplicate(testDb(), USER_ID, probe)).toBe(first);
     expect(await findPossibleDuplicate(testDb(), USER_ID, { ...probe, excludeId: first })).toBeNull();
     expect(await findPossibleDuplicate(testDb(), USER_ID, { ...probe, localDate: '2026-10-05' })).toBeNull();
@@ -191,7 +191,7 @@ describe('transactions: idempotency identities and payee_key', () => {
     await seedTransaction({ amount: '20', type: 'credit', counterparty_name: 'Boss', transaction_at: at('03') });
     await seedTransaction({ amount: '99', type: 'debit', counterparty_name: 'Out', transaction_at: '2026-11-01T00:00:00.000Z' }); // exclusive end
     await seedTransaction({ amount: '99', type: 'debit', counterparty_name: 'Gone', transaction_at: at('04'), deleted_at: at('05') });
-    const window = { instants: { from: '2026-10-01T00:00:00.000Z', to: '2026-11-01T00:00:00.000Z' } };
+    const window = { instants: { from: '2026-10-01T00:00:00.000Z', to: '2026-11-01T00:00:00.000Z' }, today: '2026-12-31' };
 
     const summary = await periodLedger(testDb(), USER_ID, window);
     expect(summary).toMatchObject({ incomeCents: 2000, spendCents: 1515, count: 3 });

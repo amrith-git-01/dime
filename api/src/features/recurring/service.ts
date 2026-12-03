@@ -1,7 +1,7 @@
 import type { Db } from '../../core/db';
 import { isUniqueViolation } from '../../core/db-errors';
 import { decimalToCents, formatCents } from '../../core/decimal';
-import { BadRequestError, ConflictError, NotFoundError } from '../../core/errors';
+import { BadRequestError, ConflictError, NotFoundError, ValidationError } from '../../core/errors';
 import { log } from '../../core/logging';
 import { isoUtc } from '../../core/timestamps';
 import { dateKey, localDate, monthKeyOf, parseTimezone } from '../../core/timezone';
@@ -15,8 +15,9 @@ import { settingsFromRow } from '../user-settings/snapshot';
 import { updated as changed } from '../realtime/events';
 import { emit } from '../realtime/publish';
 import * as txRepo from '../transactions/repository';
+import { isScheduled, scheduledLinkMessage } from '../transactions/scheduled';
 import type { TransactionResponse } from '../transactions/schemas';
-import { afterSpendWrite, enrichRows } from '../transactions/service';
+import { afterSpendWrite, enrichRows, todayOf } from '../transactions/service';
 import type { TxContext } from '../transactions/service';
 import { cacheNextDue, postOccurrence } from './poster';
 import * as repo from './repository';
@@ -243,7 +244,7 @@ export async function updateRecurring(ctx: TxContext, id: string, body: Recurrin
   if (!row) throw new NotFoundError(NOT_FOUND);
   // Opting in or out of the budget moves the item's rows between "budget" and "committed" in every month it posted to.
   if (row.counts_toward_budget !== existing.counts_toward_budget && ctx.afterWrite) {
-    const months = [...new Set([...(await repo.postedMonths(ctx.db, ctx.userId, id)), monthKeyOf(localDate(tz, nowMs))])];
+    const months = [...new Set([...(await repo.postedMonths(ctx.db, ctx.userId, id, await todayOf(ctx))), monthKeyOf(localDate(tz, nowMs))])];
     await Promise.resolve(ctx.afterWrite(months)).catch((err: unknown) => log.error('after_write_failed', { err, months }));
   }
   return (await present(ctx, [row]))[0] as RecurringResponse;
@@ -264,6 +265,9 @@ export async function linkTransaction(ctx: TxContext, itemId: string, body: Recu
   const tx = await txRepo.fetchActive(ctx.db, ctx.userId, body.transaction_id);
   if (!tx) throw new NotFoundError('Transaction not found.');
   if (tx.recurring_item_id) throw new ConflictError('That transaction already belongs to a recurring item.');
+  // A scheduled row counts nowhere until its day, so it cannot stand for an occurrence yet (checked again inside the write).
+  const today = await todayOf(ctx);
+  if (isScheduled(tx.local_date, today)) throw new ValidationError(scheduledLinkMessage(tx.local_date as string));
   if (tx.type !== (item.kind === 'income' ? 'credit' : 'debit') || tx.kind === 'transfer' || tx.kind === 'payback') {
     throw new BadRequestError('That transaction does not match this recurring item.');
   }
@@ -275,16 +279,24 @@ export async function linkTransaction(ctx: TxContext, itemId: string, body: Recu
 
   let row;
   try {
-    row = await txRepo.updateForUser(ctx.db, ctx.userId, tx.id, {
-      recurring_item_id: item.id,
-      recurring_occurrence: body.occurrence,
-      category_id: item.category_id,
-    });
+    row = await txRepo.updateForUser(
+      ctx.db,
+      ctx.userId,
+      tx.id,
+      { recurring_item_id: item.id, recurring_occurrence: body.occurrence, category_id: item.category_id },
+      undefined,
+      { onlyIfNotScheduledOn: today },
+    );
   } catch (err) {
     if (isUniqueViolation(err)) throw new ConflictError('That occurrence already has a transaction.');
     throw err;
   }
-  if (!row) throw new NotFoundError('Transaction not found.');
+  if (!row) {
+    // Nothing written: the row was deleted, or moved into the future since the check above.
+    const now = await txRepo.fetchActive(ctx.db, ctx.userId, tx.id);
+    if (now && isScheduled(now.local_date, today)) throw new ValidationError(scheduledLinkMessage(now.local_date as string));
+    throw new NotFoundError('Transaction not found.');
+  }
   // The occurrence is taken now: the cached next due date moves past it.
   const taken = await repo.listOccurrences(ctx.db, ctx.userId, item.id);
   await cacheNextDue(ctx.db, item, planOccurrences(item, item.timezone, item.starts_on ?? item.next_due_date, taken, Date.now(), 0).next, Date.now());
@@ -313,7 +325,7 @@ export async function monthOccurrences(ctx: TxContext, year: number, month: numb
   const from = hasYearly ? Math.min(first, Date.UTC(year, 0, 1)) : first;
   const to = hasYearly ? Math.max(after, Date.UTC(year + 1, 0, 1)) : after;
   const [posted, skips, meta] = await Promise.all([
-    repo.listPostedIn(ctx.db, ctx.userId, { from: new Date(from - DAY_MS).toISOString(), to: new Date(to + DAY_MS).toISOString() }),
+    repo.listPostedIn(ctx.db, ctx.userId, { from: new Date(from - DAY_MS).toISOString(), to: new Date(to + DAY_MS).toISOString() }, await todayOf(ctx)),
     repo.listSkipKeys(ctx.db, ctx.userId, new Date(from - DAY_MS).toISOString().slice(0, 10), new Date(to + DAY_MS).toISOString().slice(0, 10)),
     fetchMetaByIds(ctx.db, [...new Set(inMonth.flatMap((r) => (r.category_id ? [r.category_id] : [])))], ctx.userId),
   ]);

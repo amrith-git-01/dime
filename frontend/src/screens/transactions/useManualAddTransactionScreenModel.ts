@@ -17,12 +17,14 @@ import { useManualAddTransactionForm } from "@/features/transactions/hooks/useMa
 import { useManualSaveFollowUps } from "@/features/transactions/hooks/useManualSaveFollowUps";
 import { useSubmitManualTransactionMutation } from "@/features/transactions/hooks/useSubmitManualTransactionMutation";
 import { visibleSpendCategories } from "@/features/transactions/utils/manualAddCategoryUtils";
+import { scheduledDayOfInstant, scheduledToastMessage } from "@/features/transactions/utils/scheduled";
 import type { TransactionKind } from "@/features/transactions/types";
 import { useSessionUserId } from "@/hooks/useSessionUserId";
 import { triggerHaptic } from "@/lib/haptics/nativeHaptics";
 import { navigationRef } from "@/navigation/navigationRef";
 import type { MainStackParamList } from "@/navigation/types";
 import { mergeDateWithTime } from "@/utils/dateTime";
+import { MIN_TRANSACTION_DATE, maxTransactionDate } from "@/utils/dates";
 
 type ManualAddRoute = RouteProp<MainStackParamList, "ManualAddTransaction">;
 
@@ -165,6 +167,8 @@ export function useManualAddTransactionScreenModel() {
     DateTimePickerAndroid.open({
       value: transactionAt,
       mode: "date",
+      minimumDate: MIN_TRANSACTION_DATE,
+      maximumDate: maxTransactionDate(),
       onChange: (_event, date) => {
         if (date) {
           setTransactionAt((prev) => mergeDateWithTime(date, prev));
@@ -227,8 +231,14 @@ export function useManualAddTransactionScreenModel() {
           variant: "info",
           message: "Saved offline. It will sync when you're back online.",
         });
-      } else if (!followUps(result.posted)) {
-        showToast({ variant: "success", message: "Transaction added" });
+      } else {
+        // An entry dated ahead is scheduled: say from when it counts. It has no duplicate, recurring or payback follow-up yet.
+        const scheduledDay = scheduledDayOfInstant(payload.transaction_at);
+        if (scheduledDay) {
+          showToast({ variant: "success", message: scheduledToastMessage(scheduledDay) });
+        } else if (!followUps(result.posted)) {
+          showToast({ variant: "success", message: "Transaction added" });
+        }
       }
       navigation.goBack();
     } catch (error) {

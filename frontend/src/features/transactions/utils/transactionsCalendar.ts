@@ -1,16 +1,18 @@
 import { endOfMonth, format } from "date-fns";
 
+import { clockDayKey } from "@/utils/clockZone";
+
 export type MonthDayBounds = {
   startKey: string;
   endKey: string;
 };
 
-/** Local calendar day as yyyy-MM-dd. */
+/** The calendar day as yyyy-MM-dd in the user's stored timezone (the server's rule), else the device's. */
 export function todayDayKey(now: Date = new Date()): string {
-  return format(now, "yyyy-MM-dd");
+  return clockDayKey(now);
 }
 
-/** True when `dayKey` is after the local calendar today. */
+/** True when `dayKey` is after today (see `todayDayKey`). */
 export function isFutureDayKey(
   dayKey: string,
   now: Date = new Date(),

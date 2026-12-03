@@ -1,7 +1,11 @@
+import { parseISO } from "date-fns";
+
+import { clockDayKey } from "@/utils/clockZone";
 import { toPaise } from "@/utils/paise";
 
 import type { CreateTransactionBody, UpdateTransactionBody } from "../api/transactionsApi";
 import type { TransactionRow } from "../types";
+import { todayDayKey } from "./transactionsCalendar";
 import { kindOf } from "./transactionKind";
 
 function sameInstant(a: string, b: string): boolean {
@@ -131,6 +135,10 @@ export function applyPatchToRow(row: TransactionRow, patch: UpdateTransactionBod
   }
   if (patch.transaction_at !== undefined) {
     next.transaction_at = patch.transaction_at;
+    // The day moves with the instant (in the user's timezone: the server's own answer replaces it once it syncs).
+    const day = clockDayKey(parseISO(patch.transaction_at));
+    next.local_date = day;
+    next.scheduled = day > todayDayKey();
   }
   next.needs_review = false;
   return next;

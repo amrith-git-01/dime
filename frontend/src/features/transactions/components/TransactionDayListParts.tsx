@@ -38,6 +38,21 @@ export const DayHeader = memo(function DayHeader({ item, onAdd }: DayHeaderProps
   const netTotal = item.netTotal;
   const netColor = netTotal < 0 ? colors.danger : netTotal > 0 ? colors.success : colors.inkSoft;
 
+  // The Scheduled header counts its rows: they are in no total yet, and nothing is added "on" a section of many days.
+  if (item.scheduledCount !== undefined) {
+    return (
+      <View
+        style={styles.sectionHeader}
+        accessibilityLabel={`Scheduled, ${item.scheduledCount} ${item.scheduledCount === 1 ? "transaction" : "transactions"}`}
+      >
+        <Text style={styles.sectionTitle}>{item.title}</Text>
+        <Text style={[styles.sectionTotal, { color: colors.inkSoft }]}>
+          {item.scheduledCount}
+        </Text>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.sectionHeader}>
       <Text style={styles.sectionTitle}>{item.title}</Text>
@@ -73,6 +88,7 @@ export const TransactionListRowView = memo(function TransactionListRowView({
         <TransactionRow
           transaction={item.transaction}
           onPress={onTransactionPress}
+          showDate={item.showDate}
         />
       </SurfaceCardSegment>
     </View>

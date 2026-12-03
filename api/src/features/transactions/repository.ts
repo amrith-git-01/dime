@@ -2,6 +2,7 @@ import { all, chunks, first, newId, nowIso, placeholders, run } from '../../core
 import type { Db, SqlParam } from '../../core/db';
 import { decimalToCents, formatCents } from '../../core/decimal';
 import { normalizeCounterparty, payeeKey } from './dedupe';
+import { notScheduledSql } from './scheduled';
 import { DETAIL_COLUMNS, LIST_COLUMNS } from './schemas';
 import type { TransactionRow } from './schemas';
 
@@ -48,15 +49,20 @@ export function payeeLikePatterns(payee: string): PayeeLikePatterns | null {
   };
 }
 
-/** Up to `limit` rows (callers ask for one extra to learn whether more exist), newest first. */
+/**
+ * Up to `limit` rows (callers ask for one extra to learn whether more exist), newest first. Scheduled rows (dated after `today`,
+ * the user's local today) are not part of any list: they have their own (`listScheduled`). Accepted compatibility note: a 1.7.0 app
+ * (no Scheduled section) that saves a row dated tomorrow no longer sees it in this list until its day. Every 1.7.0 install receives
+ * the app's new JS by OTA, so the list is not gated on a client capability.
+ */
 export async function listPage(
   db: Db,
   userId: string,
-  opts: { filters: ListFilters; limit: number; offset: number },
+  opts: { filters: ListFilters; limit: number; offset: number; today: string },
 ): Promise<TransactionRow[]> {
   const { filters } = opts;
-  const where = ['user_id = ?', 'deleted_at IS NULL'];
-  const params: SqlParam[] = [userId];
+  const where = ['user_id = ?', 'deleted_at IS NULL', notScheduledSql('?', undefined, 'transactions')];
+  const params: SqlParam[] = [userId, opts.today];
   if (filters.from) {
     where.push('transaction_at >= ?');
     params.push(filters.from);
@@ -96,6 +102,21 @@ export async function listPage(
   return rows.map(toRow);
 }
 
+/** The most scheduled rows `listScheduled` returns (the app lists them all on one screen; two months ahead is a few dozen at most). */
+export const SCHEDULED_LIST_CAP = 200;
+
+/** The user's live scheduled rows (dated after `today`), soonest first. */
+export async function listScheduled(db: Db, userId: string, today: string): Promise<TransactionRow[]> {
+  const rows = await all<TransactionDbRow>(
+    db,
+    `SELECT ${LIST_COLUMNS} FROM transactions
+     WHERE user_id = ? AND deleted_at IS NULL AND NOT (${notScheduledSql('?', undefined, 'transactions')})
+     ORDER BY COALESCE(local_date, date(transaction_at, '+330 minutes')) ASC, transaction_at ASC, id ASC LIMIT ?`,
+    [userId, today, SCHEDULED_LIST_CAP],
+  );
+  return rows.map(toRow);
+}
+
 export async function fetchActive(db: Db, userId: string, id: string): Promise<TransactionRow | null> {
   const row = await first<TransactionDbRow>(
     db,
@@ -115,14 +136,18 @@ export async function findByPaymentHash(db: Db, userId: string, paymentHash: str
   return row ? toRow(row) : null;
 }
 
-/** The live row standing for a recurring item's occurrence (`YYYY-MM-DD`), or null. */
-export async function findByOccurrence(db: Db, userId: string, itemId: string, occurrence: string): Promise<TransactionRow | null> {
+/**
+ * The live row standing for a recurring item's occurrence (`YYYY-MM-DD`), or null. With `today` (the user's local today) a
+ * scheduled row (dated after it) does not stand for anything yet.
+ */
+export async function findByOccurrence(db: Db, userId: string, itemId: string, occurrence: string, today?: string): Promise<TransactionRow | null> {
   const row = await first<TransactionDbRow>(
     db,
     `SELECT ${DETAIL_COLUMNS} FROM transactions
      WHERE user_id = ?1 AND recurring_item_id = ?2 AND deleted_at IS NULL
-       AND (recurring_occurrence = ?3 OR (recurring_occurrence IS NULL AND payment_hash = 'recurring:' || ?2 || ':' || ?3)) LIMIT 1`,
-    [userId, itemId, occurrence],
+       AND (recurring_occurrence = ?3 OR (recurring_occurrence IS NULL AND payment_hash = 'recurring:' || ?2 || ':' || ?3))
+       AND (?4 IS NULL OR ${notScheduledSql('?4', undefined, 'transactions')}) LIMIT 1`,
+    [userId, itemId, occurrence, today ?? null],
   );
   return row ? toRow(row) : null;
 }
@@ -134,16 +159,22 @@ export async function findByOccurrence(db: Db, userId: string, itemId: string, o
 export async function findPossibleDuplicate(
   db: Db,
   userId: string,
-  probe: { type: string; amountCents: number; payeeKey: string; localDate: string; excludeId?: string | undefined },
+  probe: { type: string; amountCents: number; payeeKey: string; localDate: string; today: string; excludeId?: string | undefined },
 ): Promise<string | null> {
+  // A scheduled row (dated after `today`) is nobody's duplicate: it counts nowhere yet.
   const row = await first<{ id: string }>(
     db,
     `SELECT id FROM transactions
-     WHERE user_id = ? AND deleted_at IS NULL AND payee_key = ? AND local_date = ? AND type = ? AND amount = ? AND id <> ?
+     WHERE user_id = ? AND deleted_at IS NULL AND payee_key = ? AND local_date = ? AND local_date <= ? AND type = ? AND amount = ? AND id <> ?
      ORDER BY created_at DESC LIMIT 1`,
-    [userId, probe.payeeKey, probe.localDate, probe.type, probe.amountCents, (probe.excludeId ?? '').toLowerCase()],
+    [userId, probe.payeeKey, probe.localDate, probe.today, probe.type, probe.amountCents, (probe.excludeId ?? '').toLowerCase()],
   );
   return row?.id ?? null;
+}
+
+/** True when a reminder payment points at this transaction (it settles a reminder, in either direction). */
+export async function hasReminderPayment(db: Db, userId: string, txnId: string): Promise<boolean> {
+  return (await first(db, 'SELECT 1 AS x FROM reminder_payments WHERE user_id = ? AND txn_id = ? LIMIT 1', [userId, txnId.toLowerCase()])) !== null;
 }
 
 /** The columns a caller may write. `amount` is a decimal string ("250.50"); the repository stores cents. */
@@ -171,6 +202,8 @@ export interface NewTransactionRow {
   recurring_occurrence?: string | null;
   brand_id?: string | null;
   needs_review?: boolean;
+  /** The row is scheduled (dated after the user's local today): the maturing sweep picks it up on its day. */
+  matures_pending?: boolean;
 }
 
 /**
@@ -185,8 +218,8 @@ export async function insertTransactionRow(db: Db, row: NewTransactionRow): Prom
     `INSERT INTO transactions
        (id, user_id, amount, type, kind, note, detected_via, transaction_at, local_date, month_key, created_at, updated_at, category_id,
         receipt_url, voice_url, counterparty_name, counterparty_type, counterparty_normalized, payment_hash, payee_key,
-        recurring_item_id, recurring_occurrence, brand_id, needs_review)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${DETAIL_COLUMNS}`,
+        recurring_item_id, recurring_occurrence, brand_id, needs_review, matures_pending)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${DETAIL_COLUMNS}`,
     [
       id,
       row.user_id,
@@ -212,6 +245,7 @@ export async function insertTransactionRow(db: Db, row: NewTransactionRow): Prom
       row.recurring_occurrence ?? null,
       row.brand_id ?? null,
       row.needs_review ? 1 : 0,
+      row.matures_pending ? 1 : 0,
     ],
   );
   if (!stored) throw new Error('transaction insert returned no row');
@@ -237,11 +271,24 @@ const PATCHABLE = new Set([
   'needs_review',
   'recurring_item_id',
   'recurring_occurrence',
+  'matures_pending',
 ]);
 
 /**
+ * SQL (over the `transactions` row being updated): the row has no link that scheduling it would break, i.e. no payback linked to it
+ * (the other side live) and no reminder payment made with it.
+ */
+const NOT_LINKED_SQL = `NOT EXISTS (
+       SELECT 1 FROM transaction_offsets o JOIN transactions p ON p.id = CASE WHEN o.credit_id = transactions.id THEN o.debit_id ELSE o.credit_id END AND p.deleted_at IS NULL
+       WHERE o.credit_id = transactions.id OR o.debit_id = transactions.id)
+     AND NOT EXISTS (SELECT 1 FROM reminder_payments rp WHERE rp.txn_id = transactions.id)`;
+
+/**
  * Update an active row owned by the user and return it; null when it does not exist (or is deleted), or, with `onlyIfUpdatedAt`
- * (the raw `updated_at` the caller read), when it changed since. Changing the payee fields recomputes `payee_key`.
+ * (the raw `updated_at` the caller read), when it changed since, or, with `onlyIfUnlinked`, when it has a payback link or settles a
+ * reminder (checked in the UPDATE itself, so a concurrent link cannot slip in; the caller scheduling a row passes it), or, with
+ * `onlyIfNotScheduledOn` (the user's local today), when the row is dated after it (the caller linking a row passes it). Changing
+ * the payee fields recomputes `payee_key`.
  */
 export async function updateForUser(
   db: Db,
@@ -249,6 +296,7 @@ export async function updateForUser(
   id: string,
   patch: Record<string, unknown>,
   onlyIfUpdatedAt?: string,
+  opts: { onlyIfUnlinked?: boolean; onlyIfNotScheduledOn?: string } = {},
 ): Promise<TransactionRow | null> {
   const sets: string[] = [];
   const params: SqlParam[] = [];
@@ -264,9 +312,10 @@ export async function updateForUser(
   sets.push('updated_at = ?');
   params.push(nowIso(), id.toLowerCase(), userId);
   if (onlyIfUpdatedAt !== undefined) params.push(onlyIfUpdatedAt);
+  if (opts.onlyIfNotScheduledOn !== undefined) params.push(opts.onlyIfNotScheduledOn);
   const row = await first<TransactionDbRow>(
     db,
-    `UPDATE transactions SET ${sets.join(', ')} WHERE id = ? AND user_id = ? AND deleted_at IS NULL${onlyIfUpdatedAt === undefined ? '' : ' AND updated_at = ?'} RETURNING ${DETAIL_COLUMNS}`,
+    `UPDATE transactions SET ${sets.join(', ')} WHERE id = ? AND user_id = ? AND deleted_at IS NULL${onlyIfUpdatedAt === undefined ? '' : ' AND updated_at = ?'}${opts.onlyIfNotScheduledOn === undefined ? '' : ` AND ${notScheduledSql('?', undefined, 'transactions')}`}${opts.onlyIfUnlinked ? ` AND ${NOT_LINKED_SQL}` : ''} RETURNING ${DETAIL_COLUMNS}`,
     params,
   );
   return row ? toRow(row) : null;
@@ -296,12 +345,16 @@ export async function fetchAny(db: Db, userId: string, id: string): Promise<Tran
   return row ? toRow(row) : null;
 }
 
-/** Bring a soft-deleted row back (null when it is not deleted, or gone). A taken recurring occurrence is a unique violation. */
-export async function restoreRow(db: Db, userId: string, id: string): Promise<TransactionRow | null> {
+/**
+ * Bring a soft-deleted row back (null when it is not deleted, or gone). A taken recurring occurrence is a unique violation. `today`
+ * (the user's local today) decides whether the restored row is scheduled, i.e. waits for the maturing sweep.
+ */
+export async function restoreRow(db: Db, userId: string, id: string, today: string): Promise<TransactionRow | null> {
   const row = await first<TransactionDbRow>(
     db,
-    `UPDATE transactions SET deleted_at = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL RETURNING ${DETAIL_COLUMNS}`,
-    [nowIso(), id.toLowerCase(), userId],
+    `UPDATE transactions SET deleted_at = NULL, updated_at = ?, matures_pending = CASE WHEN local_date > ? THEN 1 ELSE 0 END
+     WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL RETURNING ${DETAIL_COLUMNS}`,
+    [nowIso(), today, id.toLowerCase(), userId],
   );
   return row ? toRow(row) : null;
 }
@@ -324,6 +377,25 @@ export async function offsetTotals(db: Db, userId: string, ids: readonly string[
       [userId, ...lowered, userId, ...lowered],
     );
     for (const r of rows) out.set(r.id, (out.get(r.id) ?? 0) + r.total);
+  }
+  return out;
+}
+
+/**
+ * Cents each given credit paid of a reminder you are owed (rows without any are absent): the reminder half of the credit's pool
+ * (`creditReminderSql` in ledger.ts). One lookup through the unique `txn_id` index.
+ */
+export async function reminderTotals(db: Db, userId: string, ids: readonly string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (const part of chunks(ids, 80)) {
+    const rows = await all<{ id: string; total: number }>(
+      db,
+      `SELECT rp.txn_id AS id, SUM(rp.amount_cents) AS total FROM reminder_payments rp
+         JOIN reminders rm ON rm.id = rp.reminder_id AND rm.direction = 'receive'
+         WHERE rp.user_id = ? AND rp.txn_id IN (${placeholders(part.length)}) GROUP BY rp.txn_id`,
+      [userId, ...part.map((id) => id.toLowerCase())],
+    );
+    for (const r of rows) out.set(r.id, r.total);
   }
   return out;
 }

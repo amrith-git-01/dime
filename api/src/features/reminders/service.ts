@@ -1,13 +1,15 @@
 import { decimalToCents, formatCents } from '../../core/decimal';
 import type { Db } from '../../core/db';
 import { isUniqueViolation } from '../../core/db-errors';
-import { BadRequestError, ConflictError, NotFoundError } from '../../core/errors';
+import { BadRequestError, ConflictError, NotFoundError, ValidationError } from '../../core/errors';
 import { isoUtcOrNull } from '../../core/timestamps';
 import { addDays, dateKey, localDate, startOfLocalDay } from '../../core/timezone';
 import { unprocessable } from '../../core/validation';
 import { parseDateKey } from '../recurring/schedule';
 import { normalizedOrNull, payeeKey } from '../transactions/dedupe';
+import { isScheduled, scheduledLinkMessage } from '../transactions/scheduled';
 import { fetchByUserId } from '../user-settings/repository';
+import { userToday } from '../user-settings/service';
 import { settingsFromRow } from '../user-settings/snapshot';
 import type { UserSettings } from '../user-settings/snapshot';
 import { nextFireIso, reminderInput } from './plan';
@@ -71,7 +73,7 @@ function toResponse(row: ReminderRow, settings: UserSettings, match: SuggestedMa
  * (see `repo.listMatches`) that finds, per reminder, the best live transaction of the right type (pay = debit, receive =
  * credit) inside `[due - 7 days, due + 14 days]` (local days of the reminder's timezone) that no reminder has used yet, whose
  * payee equals the reminder's and whose amount is at most what is still due (a partial payment counts; a reminder with no payee
- * needs the exact amount), the one closest to the due date.
+ * needs the exact amount), the one closest to the due date. A scheduled transaction (dated after the user's today) is never offered.
  */
 async function suggestMatches(db: Db, userId: string, rows: readonly ReminderRow[], paid: ReadonlyMap<string, number>): Promise<Map<string, SuggestedMatch>> {
   const matches = new Map<string, SuggestedMatch>();
@@ -91,7 +93,7 @@ async function suggestMatches(db: Db, userId: string, rows: readonly ReminderRow
       remaining: remainingOf(r, paid.get(r.id) ?? 0),
     };
   });
-  for (const m of await repo.listMatches(db, userId, windows)) {
+  for (const m of await repo.listMatches(db, userId, windows, await userToday(db, userId))) {
     const r = byId.get(m.rid);
     if (!r) continue;
     matches.set(r.id, {
@@ -229,6 +231,7 @@ function rolled(row: ReminderRow, settings: UserSettings, nowMs: number): Remind
 }
 
 const ALREADY_SETTLED = 'That transaction already settled a reminder.';
+const ALREADY_PAID_BACK = 'That money is already used to pay back a spend.';
 
 /**
  * Mark paid / received, wholly or in part. The payment (`amount`, else the transaction's amount, else all that is left) is
@@ -246,24 +249,41 @@ export async function completeReminder(db: Db, userId: string, id: string, body:
   const txnId = body.transaction_id ?? null;
   const txn = txnId === null ? null : await repo.liveTransaction(db, userId, txnId);
   if (txnId !== null && !txn) throw new BadRequestError('Transaction not found.');
+  // A scheduled transaction counts nowhere until its day, so it cannot settle a reminder yet (checked again inside the write).
+  const today = await userToday(db, userId, settings.timezone, nowMs);
+  if (txn && isScheduled(txn.local_date, today)) throw new ValidationError(scheduledLinkMessage(txn.local_date as string));
 
   const paidBefore = await repo.paidFor(db, existing.id, existing.due_date);
   const left = existing.amount === null ? null : Math.max(existing.amount - paidBefore, 0);
-  const pays = body.amount != null ? decimalToCents(body.amount) : (txn?.amount ?? left);
+  // Money received that settles a reminder you are owed comes out of the credit's pool (its links and reminder payments are
+  // taken off): the payment can only be the unallocated part. A retry of the very same payment is checked before the pool, which
+  // already holds it.
+  const used = txnId === null ? null : await repo.paymentForTxn(db, userId, txnId);
+  const fromPool = txn?.type === 'credit' && existing.direction === 'receive' && !used;
+  if (fromPool && txn.unallocated <= 0) throw new ConflictError(ALREADY_PAID_BACK);
+  const pays = body.amount != null ? decimalToCents(body.amount) : fromPool ? Math.min(txn.unallocated, left ?? txn.unallocated) : (txn?.amount ?? left);
+  if (fromPool && pays !== null && pays > txn.unallocated) {
+    throw new ConflictError(`Only ₹${formatCents(txn.unallocated)} of that money is free; the rest already pays back a spend.`);
+  }
   if (txnId !== null && pays !== null && pays > 0) {
-    const used = await repo.paymentForTxn(db, userId, txnId);
     // The same transaction on the same occurrence is a retry of this very call: nothing to record again.
     if (used && (used.reminder_id !== existing.id || used.due_date !== existing.due_date)) throw new ConflictError(ALREADY_SETTLED);
     if (!used) {
       try {
-        await repo.addPayment(db, { reminderId: existing.id, userId, txnId, amountCents: pays, dueDate: existing.due_date });
+        if (!(await repo.addPayment(db, { reminderId: existing.id, userId, txnId, amountCents: pays, dueDate: existing.due_date }, { creditPool: fromPool, today }))) {
+          // Nothing written: the transaction was rescheduled or deleted, or a link took the money, between the check and the write.
+          const now = await repo.liveTransaction(db, userId, txnId);
+          if (!now) throw new BadRequestError('Transaction not found.');
+          if (isScheduled(now.local_date, today)) throw new ValidationError(scheduledLinkMessage(now.local_date as string));
+          throw new ConflictError(ALREADY_PAID_BACK);
+        }
       } catch (err) {
         if (isUniqueViolation(err)) throw new ConflictError(ALREADY_SETTLED); // another request settled with it first
         throw err;
       }
     }
   } else if (txnId === null && pays !== null && pays > 0) {
-    await repo.addPayment(db, { reminderId: existing.id, userId, txnId: null, amountCents: pays, dueDate: existing.due_date });
+    await repo.addPayment(db, { reminderId: existing.id, userId, txnId: null, amountCents: pays, dueDate: existing.due_date }, { today });
   }
 
   const paidAfter = await repo.paidFor(db, existing.id, existing.due_date);

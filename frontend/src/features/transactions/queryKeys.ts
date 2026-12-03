@@ -18,6 +18,9 @@ export const transactionsQueryKeys = {
       userId ?? "none",
       transactionId,
     ] as const,
+  /** The user's scheduled rows (dated after today, up to 2 months ahead). */
+  scheduled: (userId: string | undefined) =>
+    [...transactionsQueryKeys.all, "scheduled", userId ?? "none"] as const,
   home: (userId: string | undefined, timezone: string) =>
     [...transactionsQueryKeys.all, "home", userId ?? "none", timezone] as const,
   monthSummary: (

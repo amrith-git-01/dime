@@ -82,7 +82,7 @@ export function useDeleteReminderMutation() {
 }
 
 export type CompleteReminderVariables = {
-  reminder: Pick<Reminder, "id" | "cadence"> & Partial<Pick<Reminder, "amount" | "remaining">>;
+  reminder: Pick<Reminder, "id" | "cadence"> & Partial<Pick<Reminder, "amount" | "remaining" | "direction">>;
   /** The transaction that paid it ("Looks paid" or the settle toast). */
   transactionId?: string;
   /** What was paid, as a decimal string, for a part payment; omitted = the transaction's amount or all that is left. */
@@ -91,7 +91,9 @@ export type CompleteReminderVariables = {
 
 /**
  * Marks a reminder paid. A one-off leaves the open list at once; a repeating one stays (it moves
- * to its next date on the server), so only the refetch changes it.
+ * to its next date on the server), so only the refetch changes it. So does a "receive" reminder
+ * completed with a transaction: the server pays what is free on that money, which can be less than
+ * is owed, so the refetch decides whether it closes.
  */
 export function useCompleteReminderMutation() {
   const qc = useQueryClient();
@@ -100,8 +102,10 @@ export function useCompleteReminderMutation() {
     mutationFn: ({ reminder, transactionId, amount }) =>
       completeReminder(reminder.id, transactionId, amount),
     // A part payment keeps the reminder open (it shows what is left), so only a full payment of a one-off leaves the list.
-    onMutate: ({ reminder, amount }) =>
-      isRepeating(reminder.cadence) || isPartPayment(reminder, amount)
+    onMutate: ({ reminder, amount, transactionId }) =>
+      isRepeating(reminder.cadence) ||
+      isPartPayment(reminder, amount) ||
+      (transactionId !== undefined && reminder.direction === "receive")
         ? Promise.resolve({ previous: undefined })
         : removeFromOpenList(qc, userId, reminder.id),
     onError: (_error, _variables, context) => restoreOpenList(qc, userId, context),

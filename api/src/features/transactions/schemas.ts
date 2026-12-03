@@ -91,34 +91,28 @@ export const datetimeInput = z.union([z.string().max(64), z.number()]).transform
 
 /** Nothing the app records is older than this (the transaction's instant). */
 export const MIN_TRANSACTION_AT_MS = Date.UTC(2000, 0, 1);
-/**
- * A new transaction may be dated at most this far ahead of the server clock: a device clock that runs fast or a zone ahead should
- * not lose an entry, a typo years ahead should.
- */
-export const MAX_TRANSACTION_AHEAD_MS = 2 * 86_400_000;
-const FUTURE_MESSAGE = 'transaction_at cannot be more than 2 days in the future';
 
-/** Fails (422 `value_error`, like a schema issue) when `ms` is further ahead than a new transaction may be. */
-export function assertNotTooFarAhead(ms: number): void {
-  if (ms > Date.now() + MAX_TRANSACTION_AHEAD_MS) unprocessable([{ type: 'value_error', loc: ['body', 'transaction_at'], msg: FUTURE_MESSAGE }]);
-}
+/**
+ * How far ahead a transaction may be dated depends on the user's local today (2 calendar months after it, see
+ * `lastSchedulableDate`), so it is checked by the service, which knows the timezone: `assertWithinSchedulingHorizon`.
+ */
+export const TOO_FAR_AHEAD_MESSAGE = 'A transaction can be dated at most 2 months ahead.';
 
 /** `datetimeInput` for a transaction's time: not before 2000-01-01 (422 like any invalid field). */
 const boundedInstant = datetimeInput.superRefine((instant, ctx) => {
   if (instant.ms < MIN_TRANSACTION_AT_MS) ctx.addIssue({ code: 'custom', message: 'transaction_at cannot be before 2000-01-01', params: { type: 'value_error' } });
 });
 
-/** A new entry's time: also not more than 2 days ahead. */
-export const transactionAtInput = boundedInstant.superRefine((instant, ctx) => {
-  if (instant.ms <= Date.now() + MAX_TRANSACTION_AHEAD_MS) return;
-  ctx.addIssue({ code: 'custom', message: FUTURE_MESSAGE, params: { type: 'value_error' } });
-});
+/** A new entry's time. Its upper bound (2 months ahead of the user's today) is applied by the service, which has the timezone. */
+export const transactionAtInput = boundedInstant;
 
-/**
- * An edit's time. The future bound is applied by the service only when the instant CHANGES: a client echoing back the stored time
- * of a row dated ahead (a bill due next week, a clock-skewed capture) must still be able to save its other edits.
- */
+/** An edit's time: the same bound, applied by the service only when the instant CHANGES (an echoed-back stored time is never refused). */
 const transactionAtPatchInput = boundedInstant;
+
+/** Fails (422 `value_error`, like a schema issue) when `day` is after the last date a transaction may have (`YYYY-MM-DD` keys). */
+export function assertWithinSchedulingHorizon(day: string, lastAllowed: string): void {
+  if (day > lastAllowed) unprocessable([{ type: 'value_error', loc: ['body', 'transaction_at'], msg: TOO_FAR_AHEAD_MESSAGE }]);
+}
 
 /* ----------------------------------------------------------------------------------------------
  * Request bodies (POST / PATCH share one shape, like Python's TransactionCreate / TransactionUpdate)
@@ -231,6 +225,9 @@ const timezoneParam = z.string().min(2).max(80);
 
 export const timezoneQuerySchema = z.object({ timezone: timezoneParam });
 
+/** `GET /transactions/scheduled`: the timezone is optional (a fallback for a user who stored none). */
+export const scheduledQuerySchema = z.object({ timezone: timezoneParam.optional() });
+
 export const monthQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100),
   month: z.coerce.number().int().min(1).max(12),
@@ -303,7 +300,9 @@ export interface TransactionResponse {
   kind: TransactionKind;
   /** Sum of the paybacks linked to this row (a debit's reimbursements, or the part of a credit already linked to a debit). */
   offset_total: string;
-  /** `amount` minus `offset_total`: what is left to count (a debit's real cost, a credit's unlinked part). */
+  /** The part of a credit that settled a reminder you are owed (not income, not a payback); "0.00" for everything else. */
+  reminder_total: string;
+  /** `amount` minus `offset_total` and `reminder_total`: what is left to count (a debit's real cost, a credit's unallocated part). */
   effective_amount: string;
   needs_review: boolean;
   counterparty_name: string | null;
@@ -329,6 +328,10 @@ export interface TransactionResponse {
   receipt_url: string | null;
   voice_url: string | null;
   payment_hash: string | null;
+  /** The row's calendar day in the user's timezone (`YYYY-MM-DD`). */
+  local_date: string;
+  /** True while `local_date` is after the user's local today: the row counts nowhere until its day arrives (`scheduled.ts`). */
+  scheduled: boolean;
 }
 
 export interface DayTransactionSummary {

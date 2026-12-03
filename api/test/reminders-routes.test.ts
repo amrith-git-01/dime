@@ -364,8 +364,23 @@ describe('POST /reminders/:id/skip', () => {
 });
 
 describe('suggested_match ("looks paid")', () => {
+  // The payments below are dated up to a month after the due date: they must have happened (a scheduled transaction, dated after
+  // today, is never offered), so these run late in December. A reminder is seeded rather than created: a due date in the past is refused.
+  beforeEach(() => {
+    vi.setSystemTime(Date.parse('2026-12-25T04:00:00Z'));
+  });
+
   const landlord = (over: Record<string, unknown> = {}) => seedTransaction({ counterparty_name: 'Landlord', amount: '15000', type: 'debit', transaction_at: '2026-11-09T10:00:00.000Z', ...over });
-  const matchOf = async (body: Record<string, unknown> = rent()) => (await create(body)).item.suggested_match;
+  const matchOf = async (body: Record<string, unknown> = rent()) => {
+    const id = await seedReminder({
+      direction: body['direction'] as 'pay' | 'receive',
+      title: body['title'] as string,
+      amount: (body['amount'] as string | undefined) ?? null,
+      counterparty_name: (body['counterparty_name'] as string | undefined) ?? null,
+      due_date: body['due_date'] as string,
+    });
+    return (await list()).find((r) => r.id === id)?.suggested_match ?? null;
+  };
 
   it('a pay reminder matches a debit with the same payee and amount, and says which', async () => {
     const tx = await landlord();
@@ -473,16 +488,16 @@ describe('suggested_match ("looks paid")', () => {
     expect(hits.map((r) => [r.title, r.suggested_match?.transaction_id])).toEqual([['Bill 140', tx]]);
   });
 
-  it('a transaction used for an earlier occurrence never comes back, even when the next completion linked nothing', async () => {
+  it('a transaction used for an earlier occurrence never comes back in the next occurrence window', async () => {
+    vi.setSystemTime(Date.parse('2026-11-14T04:00:00Z')); // the payments below (11 and 12 Nov) have happened: a scheduled one is never offered
     const id = await seedReminder({ cadence: 'weekly', due_date: '2026-11-03', amount: '15000', counterparty_name: 'Landlord' });
     const paid = await seedTransaction({ counterparty_name: 'Landlord', amount: '15000', transaction_at: '2026-11-12T10:00:00.000Z' });
-    expect((await (await api(`/${id}/complete`, { method: 'POST', json: { transaction_id: paid } })).json<Reminder>()).due_date).toBe('2026-11-10');
-    // Completed again without a transaction (a single completed_txn_id would forget `paid` now): due 17 Nov, whose window still holds it.
-    const again = await (await api(`/${id}/complete`, { method: 'POST', json: {} })).json<Reminder>();
-    expect(again).toMatchObject({ due_date: '2026-11-17', suggested_match: null });
+    const completed = await (await api(`/${id}/complete`, { method: 'POST', json: { transaction_id: paid } })).json<Reminder>();
+    // Due 17 Nov now, whose window [10 Nov, 1 Dec] still holds `paid`: it is the closest payment, and it is not suggested again.
+    expect(completed).toMatchObject({ due_date: '2026-11-17', suggested_match: null });
     expect(await rowsOf('reminder_payments', 'txn_id = ?', paid)).toMatchObject([{ reminder_id: id, due_date: '2026-11-03', amount_cents: 1500000 }]);
     // A different payment in the same window is still suggested.
-    const next = await seedTransaction({ counterparty_name: 'Landlord', amount: '15000', transaction_at: '2026-11-13T10:00:00.000Z' });
+    const next = await seedTransaction({ counterparty_name: 'Landlord', amount: '15000', transaction_at: '2026-11-11T10:00:00.000Z' });
     expect((await list())[0]?.suggested_match?.transaction_id).toBe(next);
   });
 

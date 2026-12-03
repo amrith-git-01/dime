@@ -9,7 +9,7 @@ import { enqueueJobs } from './queue';
 import { INGEST_KINDS } from './schemas';
 import type { IngestMessage } from './schemas';
 
-/** Cron expression of the recovery sweep (keep in sync with `triggers.crons` in wrangler.jsonc). */
+/** Cron expression of the recovery sweep (keep in sync with `triggers.crons` in wrangler.jsonc; the hourly maturing sweep and the daily email digest have their own). */
 export const SWEEP_CRON = '*/5 * * * *';
 /**
  * A pending/processing job untouched for this long is considered lost. Longer than the slowest a job can take (download, OCR or

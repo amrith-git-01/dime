@@ -34,6 +34,7 @@ import {
   createAppQueryClient,
   subscribeQueryClientLifecycle,
 } from "@/lib/appBootstrap";
+import { subscribeDayChange } from "@/lib/dayChange";
 import { useDeepLinkHandler } from "@/lib/deepLinks/useDeepLinkHandler";
 import { configureExpoNotifications } from "@/lib/notifications/expoNotificationsSetup";
 import { useNotificationOpenHandler } from "@/lib/notifications/useNotificationOpenHandler";
@@ -173,6 +174,9 @@ function AppContent() {
   }, []);
 
   useEffect(() => subscribeQueryClientLifecycle(queryClient), [queryClient]);
+
+  // Reads "today" in the user's stored timezone and refreshes what a new day changes (scheduled rows that matured).
+  useEffect(() => subscribeDayChange(queryClient), [queryClient]);
 
   // Sends the writes saved while offline (manual adds, voice notes, receipt photos) when the server is reachable.
   useEffect(() => startOutboxSync(queryClient), [queryClient]);

@@ -73,10 +73,11 @@ const TABLE_LIST = Object.keys(EXPOSED_TABLES).join(', ');
 
 /**
  * ?1 = user id, ?2 = UTC offset modifier such as '+330 minutes' (for `local_at`, and for a row whose stored `local_date` the backfill
- * has not reached). The tables are `main.`-qualified because the CTEs below shadow the plain names.
+ * has not reached), ?3 = the user's local today (`YYYY-MM-DD`): the `transactions` view leaves out scheduled rows (dated after it), like
+ * every other aggregate. The tables are `main.`-qualified because the CTEs below shadow the plain names.
  */
 const VIEWS = [
-  `transactions AS (SELECT l.id AS id, l.type AS type, l.kind AS kind, l.amount_cents / 100.0 AS amount, l.effective_cents / 100.0 AS effective_amount, l.spend_cents / 100.0 AS spend_amount, l.income_cents / 100.0 AS income_amount, l.local_date AS local_date, datetime(l.transaction_at, ?2) AS local_at, l.transaction_at AS transaction_at, l.category_id AS category_id, l.counterparty_name AS counterparty_name, l.counterparty_type AS counterparty_type, l.payee_key AS payee_key, l.detected_via AS detected_via, l.recurring_item_id AS recurring_item_id, l.in_budget AS counts_toward_budget FROM (${ledgerSelect('t.user_id = ?1 AND t.deleted_at IS NULL', { schema: 'main.', fallbackOffset: '?2' })}) l)`,
+  `transactions AS (SELECT l.id AS id, l.type AS type, l.kind AS kind, l.amount_cents / 100.0 AS amount, l.effective_cents / 100.0 AS effective_amount, l.spend_cents / 100.0 AS spend_amount, l.income_cents / 100.0 AS income_amount, l.local_date AS local_date, datetime(l.transaction_at, ?2) AS local_at, l.transaction_at AS transaction_at, l.category_id AS category_id, l.counterparty_name AS counterparty_name, l.counterparty_type AS counterparty_type, l.payee_key AS payee_key, l.detected_via AS detected_via, l.recurring_item_id AS recurring_item_id, l.in_budget AS counts_toward_budget FROM (${ledgerSelect('t.user_id = ?1 AND t.deleted_at IS NULL', { schema: 'main.', fallbackOffset: '?2', today: '?3' })}) l)`,
   `categories AS (SELECT id, name, is_system, scope FROM main.categories WHERE user_id IS NULL OR user_id = ?1)`,
   `budgets AS (SELECT monthly_budget / 100.0 AS monthly_budget FROM main.budgets WHERE user_id = ?1)`,
   `category_budgets AS (SELECT category_id, monthly_amount / 100.0 AS monthly_amount FROM main.category_budgets WHERE user_id = ?1)`,
@@ -300,6 +301,8 @@ export interface SqlRunOptions {
   /** The turn's signal: aborting rejects with `TurnAbortedError` (the query itself cannot be cancelled on D1). */
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** The user's local today (`YYYY-MM-DD`); default: today at `tzOffsetMinutes` right now. */
+  today?: string;
 }
 
 /**
@@ -335,7 +338,7 @@ export async function runGuardedSql(db: Db, userId: string, sql: string, opts: S
   if (!checked.ok) return checked;
   if (opts.signal?.aborted) throw new TurnAbortedError('The turn was cancelled or ran out of time.');
 
-  const statement = db.prepare(buildScopedSql(checked.value)).bind(userId, offsetModifier(opts.tzOffsetMinutes));
+  const statement = db.prepare(buildScopedSql(checked.value)).bind(userId, offsetModifier(opts.tzOffsetMinutes), opts.today ?? new Date(Date.now() + opts.tzOffsetMinutes * 60_000).toISOString().slice(0, 10));
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
   const guards = new Promise<never>((_, reject) => {

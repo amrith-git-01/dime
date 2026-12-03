@@ -91,6 +91,8 @@ export function mapRealtimeRecordToTransactionRow(
     deleted_at: asNullableString(record.deleted_at),
     receipt_url: asNullableString(record.receipt_url),
     voice_url: asNullableString(record.voice_url),
+    // The raw column: lets the caches tell a row dated ahead (scheduled) from one that counts.
+    ...(asString(record.local_date) ? { local_date: asString(record.local_date) as string } : {}),
   };
 }
 

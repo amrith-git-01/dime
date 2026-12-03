@@ -2,12 +2,20 @@ import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
 import type { CompositeNavigationProp } from "@react-navigation/native";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
+import type { RemindersCardData } from "@/features/reminders/components";
+import { useRemindersQuery } from "@/features/reminders/hooks/useRemindersQuery";
+import type { Reminder } from "@/features/reminders/types";
+import {
+  groupOpenReminders,
+  sortDoneReminders,
+} from "@/features/reminders/utils/reminderGroups";
 import type { RecurringKindData } from "@/features/recurring/components";
 import { useRecurringQuery } from "@/features/recurring/hooks/useRecurringQuery";
 import type { RecurringItem, RecurringKind } from "@/features/recurring/types";
 import { useCurrentDay } from "@/hooks/useCurrentDay";
+import { triggerHaptic } from "@/lib/haptics/nativeHaptics";
 import { emitTourEvent, tourEventNames } from "@/lib/tour/tourEvents";
 import type { MainStackParamList, MainTabParamList } from "@/navigation/types";
 
@@ -18,9 +26,12 @@ type BudgetsNavigation = CompositeNavigationProp<
 
 const NO_ITEMS: RecurringItem[] = [];
 
+const NO_REMINDERS: Reminder[] = [];
+
 /**
  * Recurring section of the Budgets tab: the two lists, the add / edit page (the pencil on a row)
- * and an item's transaction history (tapping the row).
+ * and an item's transaction history (tapping the row); and the Reminders card (a row opens that
+ * reminder's detail screen).
  */
 export function useBudgetRecurringModel() {
   const navigation = useNavigation<BudgetsNavigation>();
@@ -50,6 +61,33 @@ export function useBudgetRecurringModel() {
     [subscriptionQuery],
   );
 
+  const openQuery = useRemindersQuery("open");
+  const doneQuery = useRemindersQuery("done");
+  const [doneExpanded, setDoneExpanded] = useState(false);
+  const openReminders = openQuery.data ?? NO_REMINDERS;
+  const doneReminders = doneQuery.data ?? NO_REMINDERS;
+  // Soonest due first across the sections (overdue ones lead).
+  const open = useMemo(
+    () => groupOpenReminders(openReminders, today).flatMap((section) => section.items),
+    [openReminders, today],
+  );
+  const done = useMemo(() => sortDoneReminders(doneReminders), [doneReminders]);
+  const reminders = useMemo<RemindersCardData>(
+    () => ({
+      open,
+      done,
+      isLoading: openQuery.isPending,
+      isError: openQuery.isError && openQuery.data === undefined,
+      onRetry: () => void openQuery.refetch(),
+      doneExpanded,
+      onToggleDone: () => {
+        void triggerHaptic();
+        setDoneExpanded((expanded) => !expanded);
+      },
+    }),
+    [open, done, openQuery, doneExpanded],
+  );
+
   const onAdd = useCallback(
     (kind: RecurringKind) => navigation.navigate("RecurringEditor", { kind }),
     [navigation],
@@ -77,8 +115,9 @@ export function useBudgetRecurringModel() {
     () => navigation.navigate("ReminderEditor", {}),
     [navigation],
   );
-  const onSeeReminders = useCallback(
-    () => navigation.navigate("Reminders"),
+  const onReminderPress = useCallback(
+    (reminder: Reminder) =>
+      navigation.navigate("ReminderDetail", { reminderId: reminder.id }),
     [navigation],
   );
 
@@ -89,7 +128,8 @@ export function useBudgetRecurringModel() {
     onAdd,
     onItemPress,
     onItemEdit,
+    reminders,
     onAddReminder,
-    onSeeReminders,
+    onReminderPress,
   };
 }

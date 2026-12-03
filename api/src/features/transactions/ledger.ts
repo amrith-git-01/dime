@@ -5,6 +5,7 @@ import type { IsoRange } from '../../core/timezone';
 import { parseDateKey } from '../recurring/schedule';
 import type { DayTotals } from './aggregates';
 import { toRow } from './repository';
+import { IST_OFFSET_SQL, notScheduledSql } from './scheduled';
 import { LIST_COLUMNS } from './schemas';
 import type { TransactionRow } from './schemas';
 
@@ -14,11 +15,13 @@ import type { TransactionRow } from './schemas';
  * and the agent's `transactions` view. Nothing else may sum `transactions.amount`.
  *
  * `kind` is only what the user or the AI chose; linking never rewrites it. What a credit does is computed from its live links:
- * its linked part lowers the debit it is linked to and is not income; its unlinked remainder follows its own kind.
+ * its linked part lowers the debit it is linked to and is not income; the part that settled a reminder you are owed is not income
+ * either (`creditAllocatedSql`); its unallocated remainder follows its own kind.
  *
  * Per live row (cents):
- *   effective_cents  amount minus the live links on it, never below 0 (a debit's real cost; a credit's UNLINKED part). Links are
- *                    capped by the service so the clamp only matters for a row edited below its links by an older client
+ *   effective_cents  amount minus the live links on it (a credit: minus what it paid of a `receive` reminder too), never below 0
+ *                    (a debit's real cost; a credit's UNALLOCATED part). Links are capped by the service so the clamp only matters
+ *                    for a row edited below its links by an older client
  *   spend_cents      spend: effective_cents; payback: -effective_cents (an unlinked refund lowers spend in its own month and
  *                    category; a linked part already lowered the debit it pays back, in that debit's month); income, transfer: 0
  *   income_cents     income: effective_cents (Mom sends 5000, 3000 linked to the hotel bill: 2000 is income); payback, transfer: 0
@@ -35,6 +38,10 @@ import type { TransactionRow } from './schemas';
  * at 0 here (`floored`): per category for a period (its total is the sum of its floored categories, so the breakdown reconciles) and
  * per day. A category with more unmatched refunds than spend shows 0.
  * Days and months are the stored `local_date` / `month_key`; the IST fallback is for rows the backfill has not reached yet.
+ *
+ * SCHEDULED ROWS COUNT NOWHERE. A row whose local date is after the user's local today (`today`, a `YYYY-MM-DD` the caller derives from
+ * the user's timezone and the clock) is scheduled: every window and every `ledgerSelect` that takes a `today` leaves it out, so
+ * it is in no total, budget, alert, insight, digest, report or agent answer until its day arrives. It is the one place the rule lives.
  */
 
 export interface LedgerSqlOptions {
@@ -42,9 +49,29 @@ export interface LedgerSqlOptions {
   schema?: string;
   /** SQLite offset modifier used for rows without a `local_date` yet. */
   fallbackOffset?: string;
+  /** SQL for the user's local today (`YYYY-MM-DD`, e.g. a bound `?3`): rows dated after it are scheduled and left out. */
+  today?: string;
 }
 
-const IST_OFFSET_SQL = "'+330 minutes'";
+/**
+ * ONE POOL PER CREDIT. A live credit's amount is split into: the live payback links on it (`transaction_offsets`, other side live),
+ * plus what it paid of a reminder you are owed (`reminder_payments` of a `receive` reminder), plus the UNALLOCATED rest. Only the
+ * unallocated part follows the credit's own kind (income, or a payback that lowers spend). Both the link capacity, the reminder
+ * payment capacity, the "looks paid" suggestions, the candidates and the ledger below use these fragments, so no money is counted twice.
+ *
+ * Reminder payments count only when the reminder is `receive` (money owed to you coming back is not income). A payment of a `pay`
+ * reminder (a bill) is made with a debit and never touches this pool. Deleting a reminder deletes its payments (ON DELETE CASCADE),
+ * and deleting a credit withdraws its payment (`releaseTransaction`); the JOIN on `reminders` keeps an orphan from holding money.
+ * `schema` is the table qualifier (`main.` in the agent's CTE scope); `creditSql` is an SQL expression for the credit's id.
+ */
+export const creditLinkedSql = (creditSql: string, schema = ''): string =>
+  `(SELECT COALESCE(SUM(o.amount), 0) FROM ${schema}transaction_offsets o JOIN ${schema}transactions p ON p.id = o.debit_id AND p.deleted_at IS NULL WHERE o.credit_id = ${creditSql})`;
+
+export const creditReminderSql = (creditSql: string, schema = ''): string =>
+  `(SELECT COALESCE(SUM(rp.amount_cents), 0) FROM ${schema}reminder_payments rp JOIN ${schema}reminders rm ON rm.id = rp.reminder_id AND rm.direction = 'receive' WHERE rp.txn_id = ${creditSql})`;
+
+/** Cents of a credit already allocated (to paybacks and to reminders). The unallocated part is `amount - this`, never below 0. */
+export const creditAllocatedSql = (creditSql: string, schema = ''): string => `(${creditLinkedSql(creditSql, schema)} + ${creditReminderSql(creditSql, schema)})`;
 
 /** `SELECT` of the ledger columns over the transactions that match `filter` (an SQL condition over alias `t`). */
 export function ledgerSelect(filter: string, opts: LedgerSqlOptions = {}): string {
@@ -66,7 +93,7 @@ export function ledgerSelect(filter: string, opts: LedgerSqlOptions = {}): strin
         t.recurring_item_id AS recurring_item_id,
         CASE
           WHEN t.kind = 'spend' THEN (SELECT COALESCE(SUM(o.amount), 0) FROM ${s}transaction_offsets o JOIN ${s}transactions p ON p.id = o.credit_id WHERE o.debit_id = t.id AND p.deleted_at IS NULL)
-          WHEN t.kind IN ('income', 'payback') THEN (SELECT COALESCE(SUM(o.amount), 0) FROM ${s}transaction_offsets o JOIN ${s}transactions p ON p.id = o.debit_id WHERE o.credit_id = t.id AND p.deleted_at IS NULL)
+          WHEN t.kind IN ('income', 'payback') THEN ${creditAllocatedSql('t.id', s)}
           ELSE 0
         END AS offset_cents,
         CASE WHEN t.recurring_item_id IS NOT NULL OR COALESCE(c.scope, 'spend') <> 'spend' THEN 1 ELSE 0 END AS is_fixed,
@@ -74,7 +101,7 @@ export function ledgerSelect(filter: string, opts: LedgerSqlOptions = {}): strin
       FROM ${s}transactions t
       LEFT JOIN ${s}categories c ON c.id = t.category_id
       LEFT JOIN ${s}recurring_items r ON r.id = t.recurring_item_id
-      WHERE ${filter}
+      WHERE ${filter}${opts.today ? ` AND ${notScheduledSql(opts.today, off)}` : ''}
     ) b
     ) e`;
 }
@@ -83,8 +110,12 @@ export function ledgerSelect(filter: string, opts: LedgerSqlOptions = {}): strin
  * Windows
  * -------------------------------------------------------------------------------------------- */
 
-/** The rows an aggregate covers: local dates (inclusive `YYYY-MM-DD`, a month, a week) or UTC instants `[from, to)`. */
-export type Window = { dates: { from: string; to: string } } | { instants: IsoRange };
+/**
+ * The rows an aggregate covers: local dates (inclusive `YYYY-MM-DD`, a month, a week) or UTC instants `[from, to)`, minus the
+ * scheduled rows (dated after `today`, the user's local today as `YYYY-MM-DD`). `today` is required: there is no sensible default
+ * for another timezone, so a caller that forgets it is a type error rather than a silent IST day.
+ */
+export type Window = ({ dates: { from: string; to: string } } | { instants: IsoRange }) & { today: string };
 
 /**
  * SQL (over alias `t`) and bound values for "the row is on one of these local dates (inclusive)". Two index-friendly arms: the rows
@@ -105,12 +136,17 @@ export function datesCondition(dates: { from: string; to: string }, user: { sql:
 
 /** SQL (over alias `t`) and bound values selecting a user's live rows in a window. The user id is the first value. */
 export function windowFilter(userId: string, window: Window): { sql: string; params: SqlParam[] } {
+  const { today } = window;
+  const cap = notScheduledSql('?');
   if ('instants' in window) {
-    return { sql: 't.user_id = ? AND t.deleted_at IS NULL AND t.transaction_at >= ? AND t.transaction_at < ?', params: [userId, window.instants.from, window.instants.to] };
+    return {
+      sql: `t.user_id = ? AND t.deleted_at IS NULL AND t.transaction_at >= ? AND t.transaction_at < ? AND ${cap}`,
+      params: [userId, window.instants.from, window.instants.to, today],
+    };
   }
   const { sql, params } = datesCondition(window.dates, { sql: '?', params: [userId] });
   // `+` keeps SQLite from scanning the user's rows by user_id: the date arms below drive the query and `t` is looked up by id.
-  return { sql: `+t.user_id = ? AND +t.deleted_at IS NULL AND ${sql}`, params: [userId, ...params] };
+  return { sql: `+t.user_id = ? AND +t.deleted_at IS NULL AND ${sql} AND ${cap}`, params: [userId, ...params, today] };
 }
 
 /** `WITH ledger AS (...)` for a user's window, with the values to bind first. */

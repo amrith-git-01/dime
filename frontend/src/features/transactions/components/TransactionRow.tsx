@@ -8,6 +8,10 @@ import { spacing } from "@/constants/spacing";
 import { isPendingTransactionRow } from "@/features/outbox/utils/pendingMerge";
 import type { TransactionRow as TransactionRowData } from "@/features/transactions/types";
 import {
+  formatScheduledDay,
+  rowLocalDay,
+} from "@/features/transactions/utils/scheduled";
+import {
   formatTransactionListAmount,
   mapTransactionRowToUi,
 } from "@/features/transactions/utils/transactionDisplay";
@@ -20,6 +24,8 @@ import { WaitingToSyncPill } from "./WaitingToSyncPill";
 export type TransactionRowProps = {
   transaction: TransactionRowData;
   onPress: (tx: TransactionRowData) => void;
+  /** Show the day the row counts from ("Fri, 5 Dec") in place of its time: the Scheduled section. */
+  showDate?: boolean | undefined;
 };
 
 /**
@@ -30,6 +36,7 @@ export type TransactionRowProps = {
 export const TransactionRow = memo(function TransactionRow({
   transaction,
   onPress,
+  showDate = false,
 }: TransactionRowProps) {
   const styles = useStyles();
   const { scheme } = useTheme();
@@ -65,7 +72,7 @@ export const TransactionRow = memo(function TransactionRow({
         </Text>
         <View style={styles.subtitleRow}>
           <Text style={styles.subtitle} numberOfLines={1}>
-            {ui.category.name} · {ui.timeLabel}
+            {ui.category.name} · {showDate ? formatScheduledDay(rowLocalDay(transaction)) : ui.timeLabel}
           </Text>
           {ui.isRecurring ? <RecurringBadge /> : null}
           {ui.badges.map((badge) => (

@@ -4,6 +4,8 @@ import { MemoCache } from '../../core/memo-cache';
 import { isoUtc } from '../../core/timestamps';
 import { fetchMetaByIds } from '../categories/repository';
 import { normalizeCounterparty } from '../transactions/dedupe';
+import { notScheduledSql } from '../transactions/scheduled';
+import { userToday } from '../user-settings/service';
 import type { BrandItem, CategoryRef, PayeeSuggestion } from './schemas';
 
 /**
@@ -111,7 +113,8 @@ export async function payeeSuggestions(
   nowMs: number = Date.now(),
 ): Promise<{ items: PayeeSuggestion[] }> {
   const recentFrom = new Date(nowMs - RECENT_DAYS * DAY_MS).toISOString();
-  const params: SqlParam[] = [userId, opts.type, recentFrom];
+  // Scheduled rows (dated after the user's today) are no suggestion yet.
+  const params: SqlParam[] = [userId, opts.type, await userToday(db, userId, null, nowMs), recentFrom];
   let filter = '';
   const nq = normalizeCounterparty(opts.q ?? '');
   if (nq) {
@@ -127,7 +130,7 @@ export async function payeeSuggestions(
     `WITH base AS (
        SELECT id, COALESCE(brand_id, payee_key) AS gkey, brand_id, payee_key, counterparty_name, counterparty_type, category_id, transaction_at
        FROM transactions
-       WHERE user_id = ? AND type = ? AND deleted_at IS NULL AND payee_key <> 'unknown'
+       WHERE user_id = ? AND type = ? AND deleted_at IS NULL AND payee_key <> 'unknown' AND ${notScheduledSql('?', undefined, 'transactions')}
      ), ranked AS (
        SELECT base.*,
               ROW_NUMBER() OVER (PARTITION BY gkey ORDER BY transaction_at DESC, id DESC) AS rn,

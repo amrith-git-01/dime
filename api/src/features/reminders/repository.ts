@@ -1,5 +1,7 @@
 import { all, chunks, first, newId, nowIso, placeholders, run, stmt } from '../../core/db';
 import type { Db } from '../../core/db';
+import { creditAllocatedSql } from '../transactions/ledger';
+import { notScheduledSql } from '../transactions/scheduled';
 import type { ReminderRow } from './schemas';
 
 /** Every query is scoped by `user_id`, except the cron's `listDue` (it serves all users, then acts per reminder owner). */
@@ -143,8 +145,9 @@ const MATCH_CHUNK = 100;
  * already settled a reminder).
  * The windows travel as one JSON parameter and join `transactions` through its (user, time) index, and a window function keeps
  * one row per reminder, so nothing can be cut off by a row limit, whatever the amounts and windows look like. Chunked by 100.
+ * Scheduled transactions (dated after `today`, the user's local today) are never suggested: they count nowhere yet.
  */
-export async function listMatches(db: Db, userId: string, windows: readonly MatchWindow[]): Promise<Match[]> {
+export async function listMatches(db: Db, userId: string, windows: readonly MatchWindow[], today: string): Promise<Match[]> {
   const results = await Promise.all(
     chunks(windows, MATCH_CHUNK).map((chunk) =>
       all<Match>(
@@ -154,25 +157,43 @@ export async function listMatches(db: Db, userId: string, windows: readonly Matc
                   json_extract(value, '$.to') AS to_at, json_extract(value, '$.at') AS at, json_extract(value, '$.key') AS key,
                   json_extract(value, '$.remaining') AS remaining
            FROM json_each(?)
-         )
-         SELECT rid, id, amount, counterparty_name, transaction_at FROM (
-           SELECT w.rid AS rid, t.id AS id, t.amount AS amount, t.counterparty_name AS counterparty_name, t.transaction_at AS transaction_at,
-                  ROW_NUMBER() OVER (PARTITION BY w.rid ORDER BY ABS(julianday(t.transaction_at) - julianday(w.at)), t.transaction_at DESC) AS rn
+         ),
+         c AS (
+           SELECT w.rid AS rid, w.at AS at, w.key AS key, w.remaining AS remaining, t.id AS id, t.counterparty_name AS counterparty_name,
+                  t.transaction_at AS transaction_at,
+                  CASE WHEN t.type = 'credit' THEN t.amount - ${creditAllocatedSql('t.id')} ELSE t.amount END AS avail
            FROM w JOIN transactions t
-             ON t.user_id = ? AND t.deleted_at IS NULL AND t.type = w.type AND t.transaction_at >= w.from_at AND t.transaction_at < w.to_at
-            AND (w.key IS NULL OR t.payee_key = w.key) AND (w.remaining IS NULL OR t.amount = w.remaining OR (w.key IS NOT NULL AND t.amount < w.remaining))
+             ON t.user_id = ? AND t.deleted_at IS NULL AND ${notScheduledSql('?')} AND t.type = w.type AND t.transaction_at >= w.from_at AND t.transaction_at < w.to_at
+            AND (w.key IS NULL OR t.payee_key = w.key)
            WHERE t.id NOT IN (SELECT txn_id FROM reminder_payments WHERE user_id = ? AND txn_id IS NOT NULL)
+         )
+         SELECT rid, id, avail AS amount, counterparty_name, transaction_at FROM (
+           SELECT c.*, ROW_NUMBER() OVER (PARTITION BY c.rid ORDER BY ABS(julianday(c.transaction_at) - julianday(c.at)), c.transaction_at DESC) AS rn
+           FROM c
+           WHERE c.avail > 0 AND (c.remaining IS NULL OR c.avail = c.remaining OR (c.key IS NOT NULL AND c.avail < c.remaining))
          ) WHERE rn = 1`,
-        [JSON.stringify(chunk), userId, userId],
+        [JSON.stringify(chunk), userId, today, userId],
       ),
     ),
   );
   return results.flat();
 }
 
-/** The user's live transaction `id` (its amount in cents), or null (to validate `complete`'s `transaction_id`). */
-export function liveTransaction(db: Db, userId: string, id: string): Promise<{ amount: number } | null> {
-  return first<{ amount: number }>(db, 'SELECT amount FROM transactions WHERE user_id = ? AND id = ? AND deleted_at IS NULL', [userId, id.toLowerCase()]);
+/**
+ * The user's live transaction `id` (its amount in cents, its type and, for a credit, the part not yet allocated to paybacks or to
+ * a reminder: `unallocated`), or null (to validate `complete`'s `transaction_id`).
+ */
+export function liveTransaction(
+  db: Db,
+  userId: string,
+  id: string,
+): Promise<{ amount: number; type: 'debit' | 'credit'; unallocated: number; local_date: string | null } | null> {
+  return first<{ amount: number; type: 'debit' | 'credit'; unallocated: number; local_date: string | null }>(
+    db,
+    `SELECT t.amount AS amount, t.type AS type, MAX(0, t.amount - ${creditAllocatedSql('t.id')}) AS unallocated, t.local_date AS local_date
+     FROM transactions t WHERE t.user_id = ? AND t.id = ? AND t.deleted_at IS NULL`,
+    [userId, id.toLowerCase()],
+  );
 }
 
 export interface PaymentRow {
@@ -191,13 +212,36 @@ export function paymentForTxn(db: Db, userId: string, txnId: string): Promise<Pa
   return first<PaymentRow>(db, `SELECT ${PAYMENT_COLUMNS} FROM reminder_payments WHERE user_id = ? AND txn_id = ?`, [userId, txnId.toLowerCase()]);
 }
 
-/** Record a payment. A transaction that already settled a reminder is a unique violation. */
-export async function addPayment(db: Db, row: { reminderId: string; userId: string; txnId: string | null; amountCents: number; dueDate: string }): Promise<void> {
-  await run(
+/**
+ * Record a payment. A transaction that already settled a reminder is a unique violation. A payment with a transaction is written
+ * only while that transaction is live and not scheduled (dated `today`, the user's local today, or earlier), checked inside the
+ * INSERT so a concurrent reschedule cannot slip between a read and the write. With `creditPool` (a `receive` reminder paid with a
+ * credit) the payment must also fit what is unallocated on the credit, in the same INSERT so a concurrent link and settle cannot
+ * both take it. Returns false when nothing was written for one of those two reasons (the caller re-reads to say which).
+ */
+export async function addPayment(
+  db: Db,
+  row: { reminderId: string; userId: string; txnId: string | null; amountCents: number; dueDate: string },
+  opts: { creditPool?: boolean; today: string },
+): Promise<boolean> {
+  const txnId = row.txnId?.toLowerCase() ?? null;
+  const values = [newId(), row.reminderId, row.userId, txnId, row.amountCents, row.dueDate, nowIso()];
+  if (txnId === null) {
+    await run(db, 'INSERT INTO reminder_payments (id, reminder_id, user_id, txn_id, amount_cents, due_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', values);
+    return true;
+  }
+  const inserted = await all<{ id: string }>(
     db,
-    'INSERT INTO reminder_payments (id, reminder_id, user_id, txn_id, amount_cents, due_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [newId(), row.reminderId, row.userId, row.txnId?.toLowerCase() ?? null, row.amountCents, row.dueDate, nowIso()],
+    `INSERT INTO reminder_payments (id, reminder_id, user_id, txn_id, amount_cents, due_date, created_at)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+     WHERE EXISTS (SELECT 1 FROM transactions x WHERE x.id = ?4 AND x.deleted_at IS NULL AND ${notScheduledSql('?8', undefined, 'x')})${
+       opts.creditPool ? `
+       AND ?5 + ${creditAllocatedSql('?4')} <= (SELECT amount FROM transactions WHERE id = ?4)` : ''
+     }
+     RETURNING id`,
+    [...values, opts.today],
   );
+  return inserted.length > 0;
 }
 
 export async function deletePayment(db: Db, id: string): Promise<void> {

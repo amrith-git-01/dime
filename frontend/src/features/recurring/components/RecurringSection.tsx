@@ -10,6 +10,8 @@ import {
 import { SkeletonBlock } from "@/components/ui";
 import { fontFamilies, radius, spacing } from "@/constants";
 import { tourTargetIds } from "@/constants/tourTargetIds";
+import { RemindersCard, type RemindersCardData } from "@/features/reminders/components";
+import type { Reminder } from "@/features/reminders/types";
 import { triggerHaptic } from "@/lib/haptics/nativeHaptics";
 import { formatInrAmount } from "@/utils/currency";
 
@@ -37,10 +39,12 @@ export type RecurringSectionProps = {
   onItemPress: (item: RecurringItem) => void;
   /** The pencil on a row's icon: the item's editor. */
   onItemEdit: (item: RecurringItem) => void;
+  /** The Reminders card: open reminders, the Done group, and their loading state. */
+  reminders: RemindersCardData;
   /** Opens the new-reminder form. */
   onAddReminder: () => void;
-  /** Opens the Reminders list. */
-  onSeeReminders: () => void;
+  /** A reminder row tap: its detail screen. */
+  onReminderPress: (reminder: Reminder) => void;
 };
 
 const SKELETON_ROWS = 2;
@@ -53,11 +57,11 @@ export const RecurringSection = memo(function RecurringSection({
   onAdd,
   onItemPress,
   onItemEdit,
+  reminders,
   onAddReminder,
-  onSeeReminders,
+  onReminderPress,
 }: RecurringSectionProps) {
   const styles = useStyles();
-  const { colors } = useTheme();
   // The guided tour points at the first recurring row of whichever card has rows first.
   const firstItemKind: RecurringKind =
     income.items.length > 0 ? "income" : "subscription";
@@ -83,39 +87,12 @@ export const RecurringSection = memo(function RecurringSection({
           onItemEdit={onItemEdit}
           firstItemIsTourTarget={firstItemKind === "subscription"}
         />
-        <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <View style={styles.cardHeaderText}>
-              <Text style={styles.kicker}>Reminders</Text>
-              <Text style={styles.reminderHint}>
-                Bills to pay and money to collect, with a nudge before they are due.
-              </Text>
-            </View>
-          </View>
-          <View style={styles.reminderActions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Add reminder"
-              onPress={() => {
-                void triggerHaptic();
-                onAddReminder();
-              }}
-              style={({ pressed }) => [styles.addBtn, pressed && styles.addBtnPressed]}
-            >
-              <Plus size={14} color={colors.accentText} strokeWidth={2.5} />
-              <Text style={styles.addBtnText}>Add reminder</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="See all reminders"
-              hitSlop={8}
-              onPress={onSeeReminders}
-              style={({ pressed }) => pressed && styles.addBtnPressed}
-            >
-              <Text style={styles.retry}>See all reminders</Text>
-            </Pressable>
-          </View>
-        </View>
+        <RemindersCard
+          {...reminders}
+          today={today}
+          onAdd={onAddReminder}
+          onReminderPress={onReminderPress}
+        />
       </View>
     </View>
   );
@@ -321,19 +298,6 @@ const useStyles = createThemedStyles(({ colors, shadows }) => ({
     fontSize: 13,
     lineHeight: 18,
     color: colors.danger,
-  },
-  reminderHint: {
-    fontFamily: fontFamilies.regular,
-    fontSize: 12,
-    lineHeight: 16,
-    color: colors.inkSoft,
-  },
-  reminderActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.md,
   },
   retry: {
     fontFamily: fontFamilies.medium,

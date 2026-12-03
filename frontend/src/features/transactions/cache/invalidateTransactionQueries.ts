@@ -34,6 +34,7 @@ export function invalidateTransactionDerivedQueries(
 /** The `transactions` query groups that totals or filters are computed from; plain month pages and detail are patched in place instead. */
 const AGGREGATE_TRANSACTION_GROUPS: ReadonlySet<unknown> = new Set([
   "home",
+  "scheduled",
   "monthSummary",
   "filteredMonthPages",
   "historyPages",

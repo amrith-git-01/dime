@@ -8,11 +8,12 @@ import { isoUtc } from '../../core/timestamps';
 import { uuidString } from '../../core/validation';
 import { emit } from '../realtime/publish';
 import { updated as changed } from '../realtime/events';
-import { ledgerSelect } from './ledger';
+import { creditAllocatedSql, ledgerSelect } from './ledger';
 import * as repo from './repository';
 import { amountInput } from './schemas';
 import type { TransactionResponse, TransactionRow } from './schemas';
-import { afterSpendWrite, enrichRows } from './service';
+import { isScheduled, notScheduledSql, scheduledLinkMessage } from './scheduled';
+import { afterSpendWrite, enrichRows, todayOf } from './service';
 import type { TxContext } from './service';
 
 /**
@@ -44,6 +45,9 @@ export interface OffsetListResponse {
   /** Each link with the other side of it (the debit when asked about a credit, and the other way round). */
   items: (OffsetResponse & { transaction: TransactionResponse })[];
   offset_total: string;
+  /** The part of a credit that settled a reminder you are owed ("0.00" for a debit). */
+  reminder_total: string;
+  /** What is left: a debit's real cost, a credit's unallocated part (amount minus links minus reminder payments). */
   effective_amount: string;
 }
 
@@ -91,18 +95,26 @@ export async function listOffsets(ctx: TxContext, id: string): Promise<OffsetLis
   const otherIds = links.map((l) => (l.credit_id === row.id ? l.debit_id : l.credit_id));
   const others = new Map((await enrichRows(ctx, await repo.fetchActiveMany(ctx.db, ctx.userId, otherIds))).map((t) => [t.id, t]));
   const total = links.reduce((sum, l) => sum + l.amount, 0);
+  // A credit's pool also holds what it paid of a reminder you are owed; its unallocated part is `effective_amount`.
+  const reminder = row.kind === 'income' || row.kind === 'payback' ? ((await repo.reminderTotals(ctx.db, ctx.userId, [row.id])).get(row.id) ?? 0) : 0;
   return {
     items: links.flatMap((l) => {
       const other = others.get(l.credit_id === row.id ? l.debit_id : l.credit_id);
       return other ? [{ ...toOffset(l), transaction: other }] : [];
     }),
     offset_total: formatCents(total),
-    effective_amount: formatCents(decimalToCents(row.amount) - total),
+    reminder_total: formatCents(reminder),
+    effective_amount: formatCents(decimalToCents(row.amount) - total - reminder),
   };
 }
 
-/** Both rows of a link, checked: live, the caller's, the right direction and kind. */
-async function loadPair(ctx: TxContext, creditId: string, debitId: string): Promise<{ credit: TransactionRow; debit: TransactionRow }> {
+/** 422 for a scheduled row: it counts nowhere until its day, so it can neither pay back nor be paid back (or settle a reminder). */
+export function assertNotScheduled(row: Pick<TransactionRow, 'local_date'>, today: string): void {
+  if (isScheduled(row.local_date, today)) throw new ValidationError(scheduledLinkMessage(row.local_date as string));
+}
+
+/** Both rows of a link, checked: live, the caller's, the right direction and kind, and not scheduled. */
+async function loadPair(ctx: TxContext, creditId: string, debitId: string): Promise<{ credit: TransactionRow; debit: TransactionRow; today: string }> {
   if (creditId.toLowerCase() === debitId.toLowerCase()) throw new ValidationError('A transaction cannot pay itself back.');
   const [credit, debit] = await Promise.all([repo.fetchActive(ctx.db, ctx.userId, creditId), repo.fetchActive(ctx.db, ctx.userId, debitId)]);
   if (!credit || !debit) throw new NotFoundError(NOT_FOUND);
@@ -110,12 +122,15 @@ async function loadPair(ctx: TxContext, creditId: string, debitId: string): Prom
     throw new ValidationError('Only money received (income or a payback) can pay back a spend.');
   }
   if (debit.type !== 'debit' || debit.kind !== 'spend') throw new ValidationError('Only a spend can be paid back.');
-  return { credit, debit };
+  const today = await todayOf(ctx);
+  assertNotScheduled(credit, today);
+  assertNotScheduled(debit, today);
+  return { credit, debit, today };
 }
 
 /** `POST /transactions/offsets`: link (part of) a credit to a debit. The credit's kind is left alone. */
 export async function createOffset(ctx: TxContext, body: OffsetCreateBody): Promise<OffsetResponse> {
-  const { credit, debit } = await loadPair(ctx, body.credit_id, body.debit_id);
+  const { credit, debit, today } = await loadPair(ctx, body.credit_id, body.debit_id);
   const cents = decimalToCents(body.amount);
   if (await first(ctx.db, 'SELECT id FROM transaction_offsets WHERE credit_id = ? AND debit_id = ?', [credit.id, debit.id])) {
     throw new ConflictError(ALREADY_LINKED);
@@ -124,25 +139,30 @@ export async function createOffset(ctx: TxContext, body: OffsetCreateBody): Prom
   const now = nowIso();
   let inserted: { id: string }[];
   try {
-    // The capacity of both sides is checked in the INSERT itself (live links only), so concurrent requests cannot overfill.
-    // Linking never touches the credit's kind: what it does is computed from its links (ledger.ts).
+    // The capacity of both sides is checked in the INSERT itself (live links only), so concurrent requests cannot overfill. The
+    // credit's side is its whole pool: links plus what it paid of a reminder (ledger.ts `creditAllocatedSql`).
+    // Linking never touches the credit's kind: what it does is computed from its links (ledger.ts). Both rows must also be live and
+    // not scheduled (dated `today` or earlier) at the moment of the write, so a concurrent reschedule cannot leave a link on a
+    // scheduled row (the PATCH checks for links in its own UPDATE).
     inserted = await all<{ id: string }>(
       ctx.db,
       `INSERT INTO transaction_offsets (id, user_id, credit_id, debit_id, amount, created_at)
        SELECT ?1, ?2, ?3, ?4, ?5, ?6
-       WHERE ?5 + COALESCE((SELECT SUM(o.amount) FROM transaction_offsets o JOIN transactions p ON p.id = o.credit_id AND p.deleted_at IS NULL WHERE o.debit_id = ?4), 0)
+       WHERE (SELECT COUNT(*) FROM transactions x WHERE x.id IN (?3, ?4) AND x.deleted_at IS NULL AND ${notScheduledSql('?7', undefined, 'x')}) = 2
+         AND ?5 + COALESCE((SELECT SUM(o.amount) FROM transaction_offsets o JOIN transactions p ON p.id = o.credit_id AND p.deleted_at IS NULL WHERE o.debit_id = ?4), 0)
                <= (SELECT amount FROM transactions WHERE id = ?4)
-         AND ?5 + COALESCE((SELECT SUM(o.amount) FROM transaction_offsets o JOIN transactions p ON p.id = o.debit_id AND p.deleted_at IS NULL WHERE o.credit_id = ?3), 0)
-               <= (SELECT amount FROM transactions WHERE id = ?3)
+         AND ?5 + ${creditAllocatedSql('?3')} <= (SELECT amount FROM transactions WHERE id = ?3)
        RETURNING id`,
-      [id, ctx.userId, credit.id, debit.id, cents, now],
+      [id, ctx.userId, credit.id, debit.id, cents, now, today],
     );
   } catch (err) {
     if (isUniqueViolation(err)) throw new ConflictError(ALREADY_LINKED); // a concurrent request linked the pair first
     throw err;
   }
   if (inserted.length === 0) {
-    throw new ValidationError('That amount is more than is left to pay back on the spend, or left on the money received.');
+    // Not written: either a row was rescheduled since the check above (the same 422), or the amounts do not fit.
+    for (const row of await repo.fetchActiveMany(ctx.db, ctx.userId, [credit.id, debit.id])) assertNotScheduled(row, today);
+    throw new ValidationError('That amount is more than is left to pay back on the spend, or left on the money received (some may already settle a reminder).');
   }
   await announce(ctx, credit.id, debit.id);
   return { id, credit_id: credit.id, debit_id: debit.id, amount: formatCents(cents), created_at: now };
@@ -170,13 +190,16 @@ async function announce(ctx: TxContext, creditId: string, debitId: string): Prom
 /**
  * `GET /transactions/:id/payback-candidates`. For a credit: live spends in the 45 days before it (and a day after) whose
  * unlinked amount is at least what is left on the credit or within 10% of it. For a debit: unlinked credits in the 45 days after
- * it (and a day before). Same payee first, then the closest amount, then the most recent. At most 20.
+ * it (and a day before). A credit's "unlinked" amount is its unallocated part (`effective_cents` of the ledger: links and reminder
+ * payments taken off), so money that already settled a reminder is never offered. Same payee first, then the closest amount, then the most recent. At most 20.
  */
 export async function paybackCandidates(ctx: TxContext, id: string): Promise<{ items: PaybackCandidate[] }> {
   const row = await repo.fetchActive(ctx.db, ctx.userId, id);
   if (!row) throw new NotFoundError(NOT_FOUND);
   const isCredit = row.type === 'credit';
   if (isCredit ? row.kind !== 'income' && row.kind !== 'payback' : row.kind !== 'spend') return { items: [] };
+  const today = await todayOf(ctx);
+  if (isScheduled(row.local_date, today)) return { items: [] }; // a scheduled row cannot be linked yet
 
   const atMs = Date.parse(row.transaction_at);
   const [from, to] = isCredit ? [atMs - WINDOW_DAYS * DAY_MS, atMs + DAY_MS] : [atMs - DAY_MS, atMs + WINDOW_DAYS * DAY_MS];
@@ -190,9 +213,9 @@ export async function paybackCandidates(ctx: TxContext, id: string): Promise<{ i
     all<{ id: string; effective_cents: number; payee_key: string; transaction_at: string }>(
       ctx.db,
       `SELECT l.id AS id, l.effective_cents AS effective_cents, l.payee_key AS payee_key, l.transaction_at AS transaction_at
-       FROM (${ledgerSelect(`t.user_id = ? AND t.deleted_at IS NULL AND t.id <> ? AND ${kinds} AND t.transaction_at >= ? AND t.transaction_at <= ?`)}) l
+       FROM (${ledgerSelect(`t.user_id = ? AND t.deleted_at IS NULL AND t.id <> ? AND ${kinds} AND t.transaction_at >= ? AND t.transaction_at <= ?`, { today: '?' })}) l
        WHERE l.effective_cents > 0`,
-      [ctx.userId, row.id, new Date(from).toISOString(), new Date(to).toISOString()],
+      [ctx.userId, row.id, new Date(from).toISOString(), new Date(to).toISOString(), today],
     ),
   ]);
   const remaining = self[0]?.effective_cents ?? 0;

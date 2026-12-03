@@ -18,7 +18,7 @@ import { findRecurringMatch } from '../recurring/match';
 import type { PossibleRecurring } from '../recurring/match';
 import { normalizedOrNull, payeeKey } from './dedupe';
 import { createOffset, deleteOffset, listOffsets, offsetCreateSchema, paybackCandidates } from './offsets';
-import { expectedUpdatedAtSchema, idParamSchema, listQuerySchema, monthQuerySchema, timezoneQuerySchema, transactionPatchSchema, transactionWriteSchema } from './schemas';
+import { expectedUpdatedAtSchema, idParamSchema, listQuerySchema, monthQuerySchema, scheduledQuerySchema, timezoneQuerySchema, transactionPatchSchema, transactionWriteSchema } from './schemas';
 import type { Instant, TransactionResponse } from './schemas';
 import * as service from './service';
 import type { TxContext } from './service';
@@ -44,20 +44,21 @@ function txContext(c: Context<AppBindings>, timezone?: string): TxContext {
     media: { expiresIn: config.signedUrlTtlSeconds },
     publish,
     afterWrite: deferBudgetAlerts(c, db, userId, publish, timezone),
+    timezone,
   };
 }
 
 // Fixed paths first: `/:id` must not swallow them.
 transactionRoutes.get('/home', validate('query', timezoneQuerySchema), async (c) =>
-  c.json(await service.homeOverview(txContext(c), c.req.valid('query').timezone)),
+  c.json(await service.homeOverview(txContext(c, c.req.valid('query').timezone), c.req.valid('query').timezone)),
 );
 
 transactionRoutes.get('/month-summary', validate('query', monthQuerySchema), async (c) =>
-  c.json(await service.monthSummary(txContext(c), c.req.valid('query'))),
+  c.json(await service.monthSummary(txContext(c, c.req.valid('query').timezone), c.req.valid('query'))),
 );
 
 transactionRoutes.get('/month-insights', validate('query', monthQuerySchema), async (c) =>
-  c.json(await monthInsights(txContext(c), c.req.valid('query'))),
+  c.json(await monthInsights(txContext(c, c.req.valid('query').timezone), c.req.valid('query'))),
 );
 
 /** Paybacks: link (part of) a credit to the debit it pays back. */
@@ -71,7 +72,15 @@ transactionRoutes.delete('/offsets/:id', rateLimit('WRITE_LIMITER'), validate('p
 });
 
 transactionRoutes.get('/', validate('query', listQuerySchema), async (c) =>
-  c.json(await service.listTransactions(txContext(c), c.req.valid('query'))),
+  c.json(await service.listTransactions(txContext(c, c.req.valid('query').timezone), c.req.valid('query'))),
+);
+
+/**
+ * The user's scheduled transactions (dated after their local today, at most 2 months ahead), soonest first. Not paged: capped at
+ * 200 rows. `timezone` is optional (the user's stored one wins; it is only the fallback for a user with none).
+ */
+transactionRoutes.get('/scheduled', validate('query', scheduledQuerySchema), async (c) =>
+  c.json(await service.listScheduledTransactions(txContext(c, c.req.valid('query').timezone))),
 );
 
 transactionRoutes.get('/:id', validate('param', idParamSchema), async (c) =>
@@ -121,15 +130,24 @@ transactionRoutes.post(
         return null;
       });
       if (result.kind !== 'created') return { accepted: true, id: result.id, created: false, ...(transaction ? { transaction } : {}) };
-      const possibleRecurring = await findRecurringMatch(ctx.db, ctx.userId, {
-        type: body.type,
-        amountCents: decimalToCents(body.amount),
-        payeeKey: payeeKey(normalizedOrNull(body.counterparty_name), body.counterparty_name),
-        localDate: result.localDate,
-      }).catch((err: unknown) => {
-        log.warn('possible_recurring_failed', { err, id: result.id }); // a hint only
-        return null;
-      });
+      // A scheduled entry cannot be linked to an occurrence yet, so it gets no hint (and no scheduled row stands for one).
+      const possibleRecurring = transaction?.scheduled
+        ? null
+        : await service
+            .todayOf(ctx)
+            .then((today) =>
+              findRecurringMatch(ctx.db, ctx.userId, {
+                type: body.type,
+                amountCents: decimalToCents(body.amount),
+                payeeKey: payeeKey(normalizedOrNull(body.counterparty_name), body.counterparty_name),
+                localDate: result.localDate,
+                today,
+              }),
+            )
+            .catch((err: unknown) => {
+              log.warn('possible_recurring_failed', { err, id: result.id }); // a hint only
+              return null;
+            });
       return {
         accepted: true,
         id: result.id,
@@ -162,7 +180,7 @@ transactionRoutes.patch(
   rateLimit('WRITE_LIMITER'),
   validate('param', idParamSchema),
   validate('json', transactionPatchSchema),
-  async (c) => c.json(await service.updateTransaction(txContext(c), c.req.valid('param').id, c.req.valid('json'))),
+  async (c) => c.json(await service.updateTransaction(txContext(c, c.req.query('timezone')), c.req.valid('param').id, c.req.valid('json'))),
 );
 
 /** The optional staleness guard of a DELETE: the `expected_updated_at` query parameter, or the same key in a JSON body. */

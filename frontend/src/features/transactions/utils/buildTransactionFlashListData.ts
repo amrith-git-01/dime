@@ -9,6 +9,9 @@ export function transactionCalendarDayKey(transactionAtIso: string): string {
   return format(parseISO(transactionAtIso), "yyyy-MM-dd");
 }
 
+/** Key of the "Scheduled" section (rows dated after today), which sits first in the Transactions tab's list. */
+export const SCHEDULED_SECTION_KEY = "scheduled";
+
 /** Notifications-style section for {@link TransactionsListScreen}. */
 export type TransactionListSection = {
   key: string;
@@ -182,6 +185,8 @@ export type TransactionListHeaderItem = {
   title: string;
   /** Net total of the section, in rupees. */
   netTotal: number;
+  /** Only on the "Scheduled" header: how many rows it holds (it has no net total and no add button). */
+  scheduledCount?: number;
 };
 
 export type TransactionListRowItem = {
@@ -190,6 +195,8 @@ export type TransactionListRowItem = {
   transaction: TransactionRow;
   isFirstInSection: boolean;
   isLastInSection: boolean;
+  /** Scheduled rows show the day they count from ("Fri, 5 Dec") in place of the time. */
+  showDate?: boolean;
 };
 
 /** One entry of the virtualized transactions list: a day header or a transaction row. */
@@ -205,12 +212,14 @@ export function flattenTransactionListSections(
   const items: TransactionListItem[] = [];
 
   sections.forEach((section) => {
+    const scheduled = section.key === SCHEDULED_SECTION_KEY;
     items.push({
       kind: "header",
       id: `header:${section.key}`,
       dayKey: section.key,
       title: section.title,
       netTotal: netTotals[section.key] ?? 0,
+      ...(scheduled ? { scheduledCount: section.data.length } : {}),
     });
     section.data.forEach((transaction, rowIndex) => {
       items.push({
@@ -219,6 +228,7 @@ export function flattenTransactionListSections(
         transaction,
         isFirstInSection: rowIndex === 0,
         isLastInSection: rowIndex === section.data.length - 1,
+        ...(scheduled ? { showDate: true } : {}),
       });
     });
   });

@@ -11,6 +11,7 @@ import {
   pendingOnDay,
   pendingRowFromItem,
   pendingRowsFromItems,
+  pendingScheduled,
   pendingTotals,
 } from "../pendingMerge";
 
@@ -195,5 +196,42 @@ describe("addPendingToDaySummaries", () => {
 describe("fixtures sanity", () => {
   it("NOW is the fixed clock the outbox tests use", () => {
     expect(new Date(NOW).toISOString()).toBe("2026-10-23T10:00:00.000Z");
+  });
+});
+
+describe("waiting entries dated after today are scheduled", () => {
+  // Tue 1 Dec 2026, local noon: a waiting entry on the 5th is ahead, one today or earlier counts.
+  const now = new Date(2026, 11, 1, 12, 0, 0);
+  const todayRow = pendingAt("today", new Date(2026, 11, 1, 9, 0).toISOString(), "100.00");
+  const aheadRow = pendingAt("ahead", new Date(2026, 11, 5, 9, 0).toISOString(), "500.00");
+  const sooner = pendingAt("sooner", new Date(2026, 11, 3, 9, 0).toISOString(), "50.00", "credit");
+
+  it("gets the device day when it is mapped", () => {
+    expect(aheadRow).toMatchObject({ local_date: "2026-12-05" });
+    expect(todayRow).toMatchObject({ local_date: "2026-12-01" });
+  });
+
+  it("is left out of the month and day lists, the totals, the day summaries and recent", () => {
+    const all = [todayRow, aheadRow, sooner];
+    expect(pendingInMonth(all, 2026, 11, now).map((r) => r.id)).toEqual(["today"]);
+    expect(pendingOnDay(all, "2026-12-05", now)).toEqual([]);
+    expect(pendingOnDay(all, "2026-12-01", now).map((r) => r.id)).toEqual(["today"]);
+    expect(pendingTotals(all, now)).toEqual({ debitPaise: 10000, creditPaise: 0, count: 1 });
+    expect(addPendingToDaySummaries({}, all, now)).toEqual({
+      "2026-12-01": expect.objectContaining({ date: "2026-12-01", debit_total: "100.00", transaction_count: 1 }),
+    });
+    const server = serverRow("s1", new Date(2026, 11, 1, 8, 0).toISOString());
+    expect(mergePendingRecent([server], all, 5, now).map((r) => r.id)).toEqual(["today", "s1"]);
+    expect(
+      addPendingToMonthTotals({ debit_total: "0.00", credit_total: "0.00", net: "0.00", transaction_count: 0 }, pendingTotals(all, now)),
+    ).toMatchObject({ debit_total: "100.00", transaction_count: 1 });
+  });
+
+  it("goes to the Scheduled section instead, soonest day first, and counts again once its day comes", () => {
+    const all = [aheadRow, todayRow, sooner];
+    expect(pendingScheduled(all, now).map((r) => r.id)).toEqual(["sooner", "ahead"]);
+    const fifth = new Date(2026, 11, 5, 12, 0, 0);
+    expect(pendingScheduled(all, fifth)).toEqual([]);
+    expect(pendingTotals(all, fifth)).toMatchObject({ debitPaise: 60000, creditPaise: 5000, count: 3 });
   });
 });

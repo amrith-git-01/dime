@@ -7,6 +7,7 @@ import type { TransactionKind, TransactionRow } from "@/features/transactions/ty
 import { toPaise } from "@/utils/paise";
 
 import { isRecurringTransaction } from "./isRecurringTransaction";
+import { isScheduledRow } from "./scheduled";
 import { kindOf } from "./transactionKind";
 
 export type TransactionCategory = {
@@ -38,13 +39,21 @@ export type UiTransaction = {
 
 /**
  * A row that does not count the usual way: a transfer (in neither spent nor income), a payback (refund), a spend
- * someone paid back (`paidBack`), money received that pays back a spend (`paysBack`), or a capture to look at.
+ * someone paid back (`paidBack`), money received that pays back a spend (`paysBack`), a capture to look at, or a row dated
+ * ahead (`scheduled`: it counts nowhere until its day).
  */
-export type TransactionBadge = "transfer" | "payback" | "paidBack" | "paysBack" | "review";
+export type TransactionBadge =
+  | "scheduled"
+  | "transfer"
+  | "payback"
+  | "paidBack"
+  | "paysBack"
+  | "review";
 
 export function transactionBadges(tx: TransactionRow): TransactionBadge[] {
   const kind = kindOf(tx);
   const badges: TransactionBadge[] = [];
+  if (isScheduledRow(tx)) badges.push("scheduled");
   if (kind === "transfer" || kind === "payback") badges.push(kind);
   // A refund already reads as "Payback"; a second pill for its link would say the same thing.
   if (kind !== "payback" && kind !== "transfer" && toPaise(tx.offset_total) > 0) {

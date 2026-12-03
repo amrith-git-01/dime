@@ -1,6 +1,6 @@
 import type { Db } from '../../core/db';
 import { log } from '../../core/logging';
-import { IST, localDate, monthKeyOf, parseTimezone } from '../../core/timezone';
+import { IST, localDate, monthKeyOf, parseTimezone, todayKey } from '../../core/timezone';
 import { replanUserReminders } from '../reminders/replan';
 import * as repo from './repository';
 import type { SettingsPatch } from './schemas';
@@ -28,6 +28,14 @@ export async function resolveUserTimezone(db: Db, userId: string, hint?: string 
     }
   }
   return IST;
+}
+
+/**
+ * The user's local today (`YYYY-MM-DD`): the day a transaction dated after it is still scheduled. It uses the zone the rows' days
+ * are filed in (`resolveUserTimezone`: stored, else `hint`, else IST), so a row and the clock agree on what "today" is.
+ */
+export async function userToday(db: Db, userId: string, hint?: string | null, nowMs: number = Date.now()): Promise<string> {
+  return todayKey(await resolveUserTimezone(db, userId, hint), nowMs);
 }
 
 /** The user's current calendar month (`YYYY-MM`) in their timezone. */

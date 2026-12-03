@@ -108,6 +108,24 @@ export function dateKey(date: LocalDate): string {
   return `${String(date.year).padStart(4, '0')}-${String(date.month).padStart(2, '0')}-${String(date.day).padStart(2, '0')}`;
 }
 
+/** The calendar day (`YYYY-MM-DD`) of an instant in `tz`: "today" for a user at `nowMs`. */
+export const todayKey = (tz: string, utcMs: number): string => dateKey(localDate(tz, utcMs));
+
+/** How far ahead a transaction may be dated: this many calendar months after the user's local today. */
+export const SCHEDULE_AHEAD_MONTHS = 2;
+
+/** `date` plus `months` calendar months; a day the target month does not have is clamped to its last day (30 Nov + 3 months = 28/29 Feb). */
+export function addMonths(date: LocalDate, months: number): LocalDate {
+  const target = shiftMonth({ year: date.year, month: date.month }, months);
+  return { year: target.year, month: target.month, day: Math.min(date.day, daysInMonth(target.year, target.month)) };
+}
+
+/** The last day (`YYYY-MM-DD`) a transaction may be dated, for a user whose local today is `today` (a `YYYY-MM-DD` key). */
+export function lastSchedulableDate(today: string): string {
+  const [year, month, day] = today.split('-').map(Number) as [number, number, number];
+  return dateKey(addMonths({ year, month, day }, SCHEDULE_AHEAD_MONTHS));
+}
+
 export interface IsoRange {
   /** Inclusive lower bound, ISO-8601 UTC. */
   from: string;

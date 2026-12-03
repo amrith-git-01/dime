@@ -6,8 +6,10 @@ import { usePendingTransactions } from "@/features/outbox/hooks/usePendingTransa
 import {
   addPendingToMonthTotals,
   pendingInMonth,
+  pendingScheduled,
   pendingTotals,
 } from "@/features/outbox/utils/pendingMerge";
+import { useScheduledTransactionsQuery } from "@/features/transactions/hooks/useScheduledTransactionsQuery";
 import {
   useMonthSummaryQuery,
   useTransactionsMonthInfiniteQuery,
@@ -30,6 +32,7 @@ import {
   type MonthRef,
 } from "@/features/transactions/utils/monthListFilter";
 import type { CategoryScope } from "@/features/transactions/types";
+import { isScheduledRow } from "@/features/transactions/utils/scheduled";
 import { signedAmountPaise } from "@/features/transactions/utils/transactionDisplay";
 import { paiseToRupees, toPaise } from "@/utils/paise";
 
@@ -118,9 +121,20 @@ export function useTransactionsMonthListModel({
     () => buildAmountDomain(displayRows, { amountMinPaise, amountMaxPaise }),
     [amountMaxPaise, amountMinPaise, displayRows],
   );
+  // The Scheduled section (rows dated after today: they count nowhere yet) shows first while viewing the current month.
+  const today = new Date();
+  const isCurrentMonth = month.year === today.getFullYear() && month.monthIndex0 === today.getMonth();
+  const scheduledQuery = useScheduledTransactionsQuery({ enabled: isCurrentMonth });
+  const scheduledItems = scheduledQuery.data?.items;
+  const scheduledRows = useMemo(() => {
+    if (!isCurrentMonth) return [];
+    const saved = (scheduledItems ?? []).filter((row) => isScheduledRow(row));
+    const waiting = withCategoryScopes(pendingScheduled(pendingRows), scopeByCategoryId);
+    return applyListCriteria([...waiting, ...saved], criteria);
+  }, [criteria, isCurrentMonth, pendingRows, scheduledItems, scopeByCategoryId]);
   const sections = useMemo(
-    () => buildListSections(filteredRows, criteria.sort),
-    [criteria.sort, filteredRows],
+    () => buildListSections(filteredRows, criteria.sort, scheduledRows),
+    [criteria.sort, filteredRows, scheduledRows],
   );
   const listItems = useMemo(() => {
     const netTotals: Record<string, number> = {};
@@ -209,12 +223,13 @@ export function useTransactionsMonthListModel({
     showInitialLoading: isPending && flatRows.length === 0 && monthPending.length === 0,
     showLoadingMore: hasMore && isFetchingNextPage,
     isError,
-    hasLoadedRows: displayRows.length > 0,
+    hasLoadedRows: displayRows.length > 0 || scheduledRows.length > 0,
     isRetrying: isFetchingNextPage || isRefetching,
     isEmpty:
       !isPending &&
       !isError &&
       transactionCount === 0 &&
+      scheduledRows.length === 0 &&
       !(hasMore && isFetchingNextPage),
     retry,
     loadMore,

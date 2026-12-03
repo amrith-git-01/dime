@@ -37,6 +37,11 @@ export function ScreenHeader({
         <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
           {title}
         </Text>
+        {options.headerRight ? (
+          <View style={styles.right}>
+            {options.headerRight({ canGoBack: Boolean(back), tintColor: colors.ink })}
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -71,5 +76,10 @@ const useStyles = createThemedStyles(({ colors, shadows }) => ({
     lineHeight: 24,
     letterSpacing: -0.2,
     color: colors.ink,
+  },
+  right: {
+    marginStart: spacing.sm,
+    flexDirection: "row",
+    alignItems: "center",
   },
 }));

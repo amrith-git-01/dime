@@ -3,6 +3,7 @@ import { format, parseISO } from "date-fns";
 import { formatInrAmount } from "@/utils/currency";
 
 import type { Reminder } from "../types";
+import { exceedsPayLimit, PAY_LIMIT_LABEL } from "./payLinks";
 import {
   dueLabel,
   formatCadenceLabel,
@@ -65,4 +66,22 @@ export function reminderAccessibilityLabel(reminder: Reminder, today: Date): str
     parts.push(`repeats ${formatCadenceLabel(reminder.cadence).toLowerCase()}`);
   }
   return parts.filter(Boolean).join(", ");
+}
+
+/**
+ * An amount above the payment limit has no Pay now / QR code: the sentence that says so (instead of
+ * leaving the button out silently), or null when it does not apply.
+ */
+export function payLimitHint(
+  reminder: Pick<Reminder, "status" | "direction" | "amount" | "upi_id">,
+): string | null {
+  if (reminder.status !== "open" || !exceedsPayLimit(reminder.amount)) {
+    return null;
+  }
+  if (reminder.direction === "receive") {
+    return `QR codes work up to ${PAY_LIMIT_LABEL}, so a nudge for this amount has no QR code.`;
+  }
+  return reminder.upi_id
+    ? `Pay now works up to ${PAY_LIMIT_LABEL}. Use your UPI app for this one.`
+    : null;
 }

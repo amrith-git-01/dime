@@ -131,7 +131,7 @@ describe('budget alerts: oscillation does not push again', () => {
 
 describe('ledger', () => {
   it('the date window is index-friendly: the plan searches local_date_idx and looks transactions up by id', async () => {
-    const f = windowFilter(USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' } });
+    const f = windowFilter(USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' }, today: '2026-12-31' });
     const rows = await testDb()
       .prepare(`EXPLAIN QUERY PLAN WITH ledger AS (${ledgerSelect(f.sql)}) SELECT l.category_id, SUM(l.spend_cents) FROM ledger l GROUP BY l.category_id`)
       .bind(...f.params)
@@ -148,12 +148,12 @@ describe('ledger', () => {
     await seedTransaction({ amount: '10', local_date: null, transaction_at: '2026-10-04T10:00:00.000Z' });
     await seedTransaction({ amount: '20', local_date: '2026-10-05' });
     await seedTransaction({ amount: '40', local_date: '2026-11-01' });
-    const l = await periodLedger(testDb(), USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' } });
+    const l = await periodLedger(testDb(), USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' }, today: '2026-12-31' });
     expect(l.spendCents).toBe(3000);
     // Another user's rows in the same window are not counted.
     await seedUser(OTHER);
     await seedTransaction({ user_id: OTHER, amount: '999', local_date: '2026-10-05' });
-    expect((await periodLedger(testDb(), USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' } })).spendCents).toBe(3000);
+    expect((await periodLedger(testDb(), USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' }, today: '2026-12-31' })).spendCents).toBe(3000);
     expect(datesCondition({ from: '2026-10-01', to: '2026-10-31' }, { sql: 'u.id', params: [] }).sql).toContain('w.user_id = u.id');
   });
 
@@ -168,7 +168,7 @@ describe('ledger', () => {
     expect((await call(`/api/v1/transactions/${hotel}`, { method: 'PATCH', json: { amount: '50' } })).status).toBe(200);
     expect((await call(`/api/v1/transactions/${friend}/restore`, { method: 'POST' })).status).toBe(200);
     expect(await rowsOf('transaction_offsets')).toHaveLength(0);
-    const l = await periodLedger(testDb(), USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' } });
+    const l = await periodLedger(testDb(), USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' }, today: '2026-12-31' });
     expect(l.spendCents).toBe(5000);
 
     // Raw overfull links (an older client, a race) are clamped by the ledger.
@@ -176,7 +176,7 @@ describe('ledger', () => {
       .prepare('INSERT INTO transaction_offsets (id, user_id, credit_id, debit_id, amount) VALUES (?, ?, ?, ?, ?)')
       .bind('cc000000-0000-4000-8000-000000000001', USER_ID, friend, hotel, 9000)
       .run();
-    const clamped = await periodLedger(testDb(), USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' } });
+    const clamped = await periodLedger(testDb(), USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' }, today: '2026-12-31' });
     expect(clamped.spendCents).toBeGreaterThanOrEqual(0);
     expect(clamped.spendCents).toBe(0);
   });
@@ -186,7 +186,7 @@ describe('ledger', () => {
     await seedCategory({ id: TRAVEL, name: 'Travel', user_id: USER_ID });
     await seedTransaction({ amount: '100', category_id: FOOD });
     await seedTransaction({ type: 'credit', kind: 'payback', amount: '150', category_id: TRAVEL, counterparty_name: 'Airline refund' });
-    const l = await periodLedger(testDb(), USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' } });
+    const l = await periodLedger(testDb(), USER_ID, { dates: { from: '2026-10-01', to: '2026-10-31' }, today: '2026-12-31' });
     expect(l.spendByCategory.get(FOOD)).toBe(10000);
     expect(l.spendByCategory.get(TRAVEL)).toBe(0);
     expect(l.spendCents).toBe([...l.spendByCategory.values()].reduce((a, b) => a + b, 0));
@@ -209,13 +209,13 @@ describe('1.5.0 app compatibility', () => {
     expect((await post({ amount: '12.5049' })).status).toBe(422);
   });
 
-  it('PATCH with the stored (future) time echoed back is accepted; moving it far ahead is not; creating a day ahead is', async () => {
+  it('PATCH with the stored (future) time echoed back is accepted; moving it more than 2 months ahead is not; creating a day ahead is', async () => {
     setNow('2026-10-20T08:00:00Z');
     const id = await seedTransaction({ transaction_at: '2026-10-30T10:00:00.000Z', amount: '480' });
     const stored = '2026-10-30T10:00:00.000Z';
     expect((await call(`/api/v1/transactions/${id}`, { method: 'PATCH', json: { note: 'bill', transaction_at: stored } })).status).toBe(200);
     expect((await call(`/api/v1/transactions/${id}`, { method: 'PATCH', json: { note: 'bill', transaction_at: '2026-10-30T10:00:00+00:00' } })).status).toBe(200);
-    expect((await call(`/api/v1/transactions/${id}`, { method: 'PATCH', json: { transaction_at: '2026-11-15T10:00:00.000Z' } })).status).toBe(422);
+    expect((await call(`/api/v1/transactions/${id}`, { method: 'PATCH', json: { transaction_at: '2027-01-15T10:00:00.000Z' } })).status).toBe(422);
     expect((await post({ amount: '10', transaction_at: '2026-10-21T20:00:00Z' })).status).toBe(201); // 36 h ahead: clock skew, fine
   });
 

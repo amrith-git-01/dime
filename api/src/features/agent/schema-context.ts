@@ -20,12 +20,12 @@ You query ONE user's data with SELECT statements through run_sql. Only the five 
 - Joins: aggregate first or join on unique keys, or a join will count rows twice. Use COUNT(DISTINCT ...) when unsure.
 
 ### transactions
-One row per money movement.
+One row per money movement that has happened. Transactions the user scheduled for a future date (dated after today) are not in this view: they count nowhere until their day, so they are in no total, comparison or list.
 - id TEXT: unique id.
 - type TEXT: 'debit' (money out) or 'credit' (money in).
 - kind TEXT: 'spend', 'income', 'transfer' or 'payback' (see Conventions).
 - amount REAL: rupees, always positive: the full amount of the movement.
-- effective_amount REAL: amount minus the paybacks linked to it: what a spend really cost, or the part of a credit (income or payback) not yet linked to a spend. Equals amount for transfers.
+- effective_amount REAL: amount minus the paybacks linked to it: what a spend really cost, or the part of a credit (income or payback) not yet allocated (not linked to a spend, and not used to settle a reminder someone owed the user). Equals amount for transfers.
 - spend_amount REAL: this row's contribution to spending, net of paybacks (a spend: effective_amount; an unlinked refund: minus its effective_amount; income and transfers: 0). SUM(spend_amount) over any range is the spent figure.
 - income_amount REAL: this row's contribution to income (an income credit: effective_amount; everything else: 0). SUM(income_amount) over any range is the income figure.
 - local_date TEXT: 'YYYY-MM-DD', user's timezone. local_at TEXT: 'YYYY-MM-DD HH:MM:SS', user's timezone.
