@@ -84,3 +84,8 @@ build/
 
 # Release / OTA signing keys (private key never committed; frontend/certs/ is)
 keys/
+
+# Local tool state (Wrangler cache, Claude session files and worktrees)
+.wrangler/
+.claude/state/
+.claude/worktrees/
