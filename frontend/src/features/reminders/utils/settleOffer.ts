@@ -1,5 +1,4 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { isAxiosError } from "axios";
 
 import { REMINDER_LIST_STALE_MS } from "@/lib/queryDefaults";
 import { useToastUiStore } from "@/stores/toastUiStore";
@@ -8,6 +7,7 @@ import { completeReminder, fetchReminders } from "../api/remindersApi";
 import { invalidateReminderQueries } from "../cache/invalidateReminderQueries";
 import { reminderQueryKeys } from "../queryKeys";
 import type { Reminder } from "../types";
+import { completeErrorMessage } from "./completeError";
 
 /** The open reminder whose "looks paid" suggestion is this transaction, if any. */
 export function findSettleMatch(
@@ -50,13 +50,10 @@ async function settle(
       message: reminder.direction === "receive" ? "Marked received" : "Marked paid",
     });
   } catch (error) {
-    // 409: that transaction already settled another reminder (a payment settles at most one).
-    const used = isAxiosError(error) && error.response?.status === 409;
+    // 409: that transaction already settled another reminder, or its money already pays back a spend (the server says which).
     useToastUiStore.getState().show({
       variant: "error",
-      message: used
-        ? "That payment already settled another reminder."
-        : "Couldn't update the reminder. Try again from Reminders.",
+      message: completeErrorMessage(error, "Couldn't update the reminder. Try again from Reminders."),
     });
   } finally {
     settling.delete(reminder.id);

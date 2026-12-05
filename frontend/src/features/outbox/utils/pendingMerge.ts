@@ -6,6 +6,8 @@ import type {
   TransactionRow,
 } from "@/features/transactions/types";
 import { transactionCalendarDayKey } from "@/features/transactions/utils/buildTransactionFlashListData";
+import { compareScheduledRows, isScheduledRow } from "@/features/transactions/utils/scheduled";
+import { todayDayKey } from "@/features/transactions/utils/transactionsCalendar";
 import { defaultKindFor, kindOf } from "@/features/transactions/utils/transactionKind";
 import type { OutboxItem } from "@/lib/outbox/outboxTypes";
 import { toPaise } from "@/utils/paise";
@@ -41,6 +43,8 @@ export function pendingRowFromItem(
   }
   const { preview } = item;
   const createdAt = new Date(item.createdAt).toISOString();
+  // The device's day stands in for the server's `local_date` until the entry syncs.
+  const localDay = transactionCalendarDayKey(preview.transaction_at);
   return {
     id: item.id,
     user_id: userId,
@@ -67,6 +71,8 @@ export function pendingRowFromItem(
     deleted_at: null,
     receipt_url: null,
     voice_url: null,
+    local_date: localDay,
+    scheduled: localDay > todayDayKey(),
     pending: true,
     outboxId: item.id,
   };
@@ -94,31 +100,60 @@ function newestFirst(a: TransactionRow, b: TransactionRow): number {
   return parseISO(b.transaction_at).getTime() - parseISO(a.transaction_at).getTime();
 }
 
+/**
+ * A waiting entry dated after today is scheduled: like a saved one it counts nowhere until its day, so every overlay
+ * below leaves it out (totals, recent, day and month lists) and `pendingScheduled` hands it to the Scheduled section.
+ */
+function counting(
+  pending: readonly PendingTransactionRow[],
+  now: Date,
+): readonly PendingTransactionRow[] {
+  return pending.some((row) => isScheduledRow(row, now))
+    ? pending.filter((row) => !isScheduledRow(row, now))
+    : pending;
+}
+
+/** The waiting entries dated after today, soonest first: the Scheduled section's share of the outbox. */
+export function pendingScheduled(
+  pending: readonly PendingTransactionRow[],
+  now: Date = new Date(),
+): PendingTransactionRow[] {
+  return pending.filter((row) => isScheduledRow(row, now)).sort(compareScheduledRows);
+}
+
 /** Home "Recent": the server's rows plus the waiting ones, newest first, cut to `limit`. */
 export function mergePendingRecent(
   serverRows: readonly TransactionRow[],
   pending: readonly PendingTransactionRow[],
   limit: number,
+  now: Date = new Date(),
 ): TransactionRow[] {
-  if (pending.length === 0) {
+  const counted = counting(pending, now);
+  if (counted.length === 0) {
     return serverRows.slice(0, limit);
   }
-  return [...pending, ...serverRows].sort(newestFirst).slice(0, limit);
+  return [...counted, ...serverRows].sort(newestFirst).slice(0, limit);
 }
 
 export function pendingInMonth(
   pending: readonly PendingTransactionRow[],
   year: number,
   monthIndex0: number,
+  now: Date = new Date(),
 ): PendingTransactionRow[] {
-  return pending.filter((row) => transactionInCalendarMonth(row, year, monthIndex0 + 1));
+  return counting(pending, now).filter((row) =>
+    transactionInCalendarMonth(row, year, monthIndex0 + 1),
+  );
 }
 
 export function pendingOnDay(
   pending: readonly PendingTransactionRow[],
   dayKey: string,
+  now: Date = new Date(),
 ): PendingTransactionRow[] {
-  return pending.filter((row) => transactionCalendarDayKey(row.transaction_at) === dayKey);
+  return counting(pending, now).filter(
+    (row) => transactionCalendarDayKey(row.transaction_at) === dayKey,
+  );
 }
 
 export type PendingTotals = {
@@ -133,10 +168,14 @@ export type PendingTotals = {
  * What the waiting entries add to the month's totals, by the server's rule: a spend is a debit that is not a
  * transfer, income is a credit that is not a transfer. One definition, used by every overlay below.
  */
-export function pendingTotals(pending: readonly PendingTransactionRow[]): PendingTotals {
+export function pendingTotals(
+  pending: readonly PendingTransactionRow[],
+  now: Date = new Date(),
+): PendingTotals {
+  const counted = counting(pending, now);
   let debitPaise = 0;
   let creditPaise = 0;
-  for (const row of pending) {
+  for (const row of counted) {
     if (kindOf(row) === "transfer") {
       continue;
     }
@@ -146,7 +185,7 @@ export function pendingTotals(pending: readonly PendingTransactionRow[]): Pendin
       debitPaise += toPaise(row.amount);
     }
   }
-  return { debitPaise, creditPaise, count: pending.length };
+  return { debitPaise, creditPaise, count: counted.length };
 }
 
 /** `"1200.00"` + paise -> `"1250.50"`; the API's decimal strings stay exact. */
@@ -174,15 +213,17 @@ export function addPendingToMonthTotals(
 export function addPendingToDaySummaries(
   summaries: Record<string, DayTransactionSummary>,
   pending: readonly PendingTransactionRow[],
+  now: Date = new Date(),
 ): Record<string, DayTransactionSummary> {
-  if (pending.length === 0) {
+  const counted = counting(pending, now);
+  if (counted.length === 0) {
     return summaries;
   }
   const next = { ...summaries };
-  for (const row of pending) {
+  for (const row of counted) {
     const date = transactionCalendarDayKey(row.transaction_at);
     const current = next[date];
-    const { debitPaise, creditPaise } = pendingTotals([row]);
+    const { debitPaise, creditPaise } = pendingTotals([row], now);
     const credit = toPaise(current?.credit_total) + creditPaise;
     const debit = toPaise(current?.debit_total) + debitPaise;
     next[date] = {

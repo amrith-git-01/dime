@@ -157,8 +157,9 @@ export default function BudgetScreen() {
           onAdd={recurring.onAdd}
           onItemPress={recurring.onItemPress}
           onItemEdit={recurring.onItemEdit}
+          reminders={recurring.reminders}
           onAddReminder={recurring.onAddReminder}
-          onSeeReminders={recurring.onSeeReminders}
+          onReminderPress={recurring.onReminderPress}
         />
       </TourTarget>
     ),

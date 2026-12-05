@@ -40,7 +40,7 @@ function nearbyDueDates(item: RecurringRow, day: LocalDate): LocalDate[] {
 export async function findRecurringMatch(
   db: Db,
   userId: string,
-  tx: { type: 'debit' | 'credit'; amountCents: number; payeeKey: string; localDate: string },
+  tx: { type: 'debit' | 'credit'; amountCents: number; payeeKey: string; localDate: string; today?: string },
 ): Promise<PossibleRecurring | null> {
   const day = parseIsoDate(tx.localDate);
   if (!day) return null;
@@ -59,7 +59,7 @@ export async function findRecurringMatch(
   candidates.sort((a, b) => a.distance - b.distance);
   for (const c of candidates) {
     // An occurrence that already has a live row (posted by the cron, or linked before) is taken.
-    if (!(await findByOccurrence(db, userId, c.item.id, c.occurrence))) return { item_id: c.item.id, occurrence: c.occurrence };
+    if (!(await findByOccurrence(db, userId, c.item.id, c.occurrence, tx.today))) return { item_id: c.item.id, occurrence: c.occurrence };
   }
   return null;
 }

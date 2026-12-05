@@ -148,6 +148,23 @@ describe("applyPatchToRow", () => {
     // `updated_at` stays what the server last said: it is what the replay is guarded by.
     expect(next.updated_at).toBe(SEEN_AT);
   });
+
+  it("moves the day and the scheduled flag with a changed instant (an edit offline that dates the row ahead)", () => {
+    jest.useFakeTimers({ now: new Date(2026, 11, 1, 12, 0, 0) });
+    try {
+      const ahead = applyPatchToRow(row({ local_date: "2026-10-15" }), {
+        expected_updated_at: SEEN_AT,
+        transaction_at: new Date(2026, 11, 8, 9, 0).toISOString(),
+      });
+      expect(ahead).toMatchObject({ local_date: "2026-12-08", scheduled: true });
+      const back = applyPatchToRow(ahead, { transaction_at: new Date(2026, 11, 1, 9, 0).toISOString() });
+      expect(back).toMatchObject({ local_date: "2026-12-01", scheduled: false });
+      // An edit that leaves the time alone leaves the day alone.
+      expect(applyPatchToRow(ahead, { note: "x" })).toMatchObject({ local_date: "2026-12-08", scheduled: true });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe("transaction kind", () => {

@@ -8,8 +8,10 @@ import { transactionPayeeKey } from "./payeeKey";
 
 import {
   groupTransactionsByCalendarDay,
+  SCHEDULED_SECTION_KEY,
   type TransactionListSection,
 } from "./buildTransactionFlashListData";
+import { compareScheduledRows } from "./scheduled";
 
 /** What the month list narrows to: everything, or one slice of the month's money. */
 export type MonthListKind = "all" | "recurring" | "flexible" | "income";
@@ -376,10 +378,14 @@ function rowTime(row: TransactionRow): number {
 export function buildListSections(
   rows: TransactionRow[],
   sort: ListSort,
+  scheduledRows: readonly TransactionRow[] = [],
 ): TransactionListSection[] {
+  const scheduled = buildScheduledSection(scheduledRows);
+  const head = scheduled ? [scheduled] : [];
   if (sort === "amount") {
-    if (rows.length === 0) return [];
+    if (rows.length === 0) return head;
     return [
+      ...head,
       {
         key: "amount-desc",
         title: "Highest amount first",
@@ -392,10 +398,28 @@ export function buildListSections(
     ];
   }
   const sections = groupTransactionsByCalendarDay(rows);
-  if (sort === "newest") return sections;
-  return sections
-    .map((section) => ({ ...section, data: [...section.data].reverse() }))
-    .reverse();
+  if (sort === "newest") return [...head, ...sections];
+  return [
+    ...head,
+    ...sections
+      .map((section) => ({ ...section, data: [...section.data].reverse() }))
+      .reverse(),
+  ];
+}
+
+/**
+ * The "Scheduled" section: rows dated after today (they count nowhere until their day), soonest day first, then
+ * the earlier time. It always comes first, whatever the sort. Null when there is nothing scheduled.
+ */
+export function buildScheduledSection(
+  rows: readonly TransactionRow[],
+): TransactionListSection | null {
+  if (rows.length === 0) return null;
+  return {
+    key: SCHEDULED_SECTION_KEY,
+    title: "Scheduled",
+    data: [...rows].sort(compareScheduledRows),
+  };
 }
 
 /**

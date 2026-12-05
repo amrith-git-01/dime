@@ -94,6 +94,8 @@ export interface SeedTransaction {
   /** The zone the default local date is cut in (default Asia/Kolkata). */
   tz?: string;
   needs_review?: number;
+  /** Waiting for the maturing sweep (a row that was scheduled when written); default 0. */
+  matures_pending?: boolean;
 }
 
 export async function seedTransaction(over: SeedTransaction = {}): Promise<string> {
@@ -107,8 +109,8 @@ export async function seedTransaction(over: SeedTransaction = {}): Promise<strin
     .prepare(
       `INSERT INTO transactions (id, user_id, amount, type, kind, note, detected_via, transaction_at, local_date, month_key, created_at, updated_at, deleted_at,
          category_id, receipt_url, voice_url, counterparty_name, counterparty_type, counterparty_normalized, payment_hash, payee_key, recurring_item_id,
-         recurring_occurrence, brand_id, needs_review)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         recurring_occurrence, brand_id, needs_review, matures_pending)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       id,
@@ -136,6 +138,7 @@ export async function seedTransaction(over: SeedTransaction = {}): Promise<strin
       over.recurring_occurrence ?? null,
       over.brand_id ?? null,
       over.needs_review ?? 0,
+      over.matures_pending ? 1 : 0,
     )
     .run();
   return id;

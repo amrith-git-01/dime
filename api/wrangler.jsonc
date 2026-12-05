@@ -110,7 +110,8 @@
 
   // "*/5 * * * *": ingest recovery sweep (re-sends stale pending/processing jobs).
   // "30 2 * * *" (08:00 IST daily): fan out email digests onto EMAIL_QUEUE.
-  "triggers": { "crons": ["*/5 * * * *", "30 2 * * *"] },
+  // "0 * * * *": scheduled (future-dated) transactions whose day has arrived start counting; re-check their months' budget alerts.
+  "triggers": { "crons": ["*/5 * * * *", "30 2 * * *", "0 * * * *"] },
 
   // Email images served at /email/*. run_worker_first stays off so assets bypass the Worker (free, no CPU).
   "assets": { "directory": "./public", "binding": "ASSETS" },

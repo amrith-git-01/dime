@@ -23,9 +23,9 @@ export interface MonthData {
  * everyday spends (fixed money, transfers and refunds are not "debits"; a spend counts what it really cost), its income, the
  * per-category everyday spend of the months in `history` (grouped by each row's stored month) and the categories the user can see.
  */
-export async function fetchMonthData(db: Db, userId: string, month: DateRange, history: DateRange): Promise<MonthData> {
-  const inMonth = windowFilter(userId, { dates: month });
-  const inHistory = windowFilter(userId, { dates: history });
+export async function fetchMonthData(db: Db, userId: string, month: DateRange, history: DateRange, today: string): Promise<MonthData> {
+  const inMonth = windowFilter(userId, { dates: month, today });
+  const inHistory = windowFilter(userId, { dates: history, today });
   const [debitRows, incomeRows, historyRows, categoryRows] = await batch<Record<string, unknown>>(db, [
     stmt(
       db,

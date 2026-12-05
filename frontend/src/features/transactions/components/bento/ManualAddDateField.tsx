@@ -4,7 +4,11 @@ import { Calendar, Clock } from "lucide-react-native";
 import { Pressable, Text, View } from "react-native";
 
 import { fontFamilies, radius, spacing } from "@/constants";
+import { scheduledHint } from "@/features/transactions/utils/scheduled";
+import { todayDayKey } from "@/features/transactions/utils/transactionsCalendar";
 import { createThemedStyles, useTheme } from "@/theme";
+import { clockDayKey } from "@/utils/clockZone";
+import { MIN_TRANSACTION_DATE, maxTransactionDate } from "@/utils/dates";
 
 export type ManualAddDateTimePickerMode = "date" | "time" | null;
 
@@ -55,6 +59,9 @@ export function ManualAddDateField({
 }: ManualAddDateFieldProps) {
   const styles = useStyles();
   const { scheme } = useTheme();
+  // A day after today makes the entry scheduled: it counts nowhere until then.
+  const day = clockDayKey(transactionAt);
+  const scheduledDay = day > todayDayKey() ? day : null;
   return (
     <>
       <View style={styles.row}>
@@ -70,12 +77,20 @@ export function ManualAddDateField({
         />
       </View>
 
+      {scheduledDay ? (
+        <Text style={styles.scheduledHint} accessibilityLiveRegion="polite">
+          {scheduledHint(scheduledDay)}
+        </Text>
+      ) : null}
+
       {iosPickerMode === "date" ? (
         <View style={styles.iosPickerWrap}>
           <DateTimePicker
             value={transactionAt}
             mode="date"
             display="compact"
+            minimumDate={MIN_TRANSACTION_DATE}
+            maximumDate={maxTransactionDate()}
             themeVariant={scheme}
             onChange={(_e, date) => onIosPickerChange("date", date)}
           />
@@ -121,6 +136,13 @@ const useStyles = createThemedStyles(({ colors }) => ({
     fontSize: 15,
     lineHeight: 20,
     color: colors.ink,
+  },
+  scheduledHint: {
+    fontFamily: fontFamilies.regular,
+    fontSize: 12,
+    lineHeight: 16,
+    color: colors.inkSoft,
+    marginTop: spacing.sm,
   },
   iosPickerWrap: {
     alignItems: "flex-start",

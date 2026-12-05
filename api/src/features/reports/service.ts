@@ -1,7 +1,7 @@
 import type { Db } from '../../core/db';
 import { NotFoundError } from '../../core/errors';
 import { log } from '../../core/logging';
-import { IST, localDate, monthDates, monthKey, parseMonthKey, shiftMonth } from '../../core/timezone';
+import { IST, localDate, monthDates, monthKey, parseMonthKey, shiftMonth, todayKey } from '../../core/timezone';
 import type { YearMonth } from '../../core/timezone';
 import { MONTH_FULL } from '../agent/dates';
 import { createEmitter } from '../notifications/emitter';
@@ -82,7 +82,7 @@ export async function buildReport(db: Db, userId: string, periodKey: string, now
   const range = monthDates(ym.year, ym.month);
   const oldest = shiftMonth(ym, -HISTORY_MONTHS);
   const before = shiftMonth(ym, -1);
-  const data = await repo.fetchMonthData(db, userId, range, { from: monthDates(oldest.year, oldest.month).from, to: monthDates(before.year, before.month).to });
+  const data = await repo.fetchMonthData(db, userId, range, { from: monthDates(oldest.year, oldest.month).from, to: monthDates(before.year, before.month).to }, todayKey(tz, nowMs));
   if (data.debits.length < MIN_REPORT_DEBITS) return 'ineligible';
 
   const snapshot = buildSnapshot({

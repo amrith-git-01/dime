@@ -1,4 +1,4 @@
-import { ArrowLeftRight, CornerDownLeft, Eye, Link2 } from "lucide-react-native";
+import { ArrowLeftRight, Clock, CornerDownLeft, Eye, Link2 } from "lucide-react-native";
 import { memo } from "react";
 import { Text, View } from "react-native";
 
@@ -11,6 +11,7 @@ import type { TransactionBadge } from "../utils/transactionDisplay";
 export type TransactionBadgeKind = TransactionBadge;
 
 const LABELS: Record<TransactionBadgeKind, string> = {
+  scheduled: "Scheduled",
   transfer: "Transfer",
   payback: "Payback",
   paidBack: "Paid back",
@@ -19,6 +20,7 @@ const LABELS: Record<TransactionBadgeKind, string> = {
 };
 
 const ICONS = {
+  scheduled: Clock,
   transfer: ArrowLeftRight,
   payback: CornerDownLeft,
   paidBack: Link2,

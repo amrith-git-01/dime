@@ -9,6 +9,7 @@ import BrokeReportScreenBase from "@/screens/brokeReport/BrokeReportScreen";
 import InsightsMonthCompareScreenBase from "@/screens/analytics/InsightsMonthCompareScreen";
 import EditMonthlyBudgetScreenBase from "@/screens/budget/EditMonthlyBudgetScreen";
 import RecurringEditorScreenBase from "@/screens/recurring/RecurringEditorScreen";
+import ReminderDetailScreenBase from "@/screens/reminders/ReminderDetailScreen";
 import ReminderEditorScreenBase from "@/screens/reminders/ReminderEditorScreen";
 import ReminderSettingsScreenBase from "@/screens/reminders/ReminderSettingsScreen";
 import RemindersScreenBase from "@/screens/reminders/RemindersScreen";
@@ -99,6 +100,7 @@ const RemindersScreen = withStackScreen(
   RemindersScreenBase,
   stackVirtualizedListShellConfig,
 );
+const ReminderDetailScreen = withStackScreen(ReminderDetailScreenBase);
 const ReminderEditorScreen = withStackScreen(ReminderEditorScreenBase);
 const ReminderSettingsScreen = withStackScreen(ReminderSettingsScreenBase);
 
@@ -233,6 +235,11 @@ export default function MainStackNavigator() {
         name="Reminders"
         component={RemindersScreen}
         options={{ ...stackScreenOptions, title: "Reminders" }}
+      />
+      <Stack.Screen
+        name="ReminderDetail"
+        component={ReminderDetailScreen}
+        options={{ ...stackScreenOptions, title: "Reminder" }}
       />
       <Stack.Screen
         name="ReminderSettings"

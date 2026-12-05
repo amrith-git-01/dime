@@ -37,7 +37,9 @@ export type TransactionRow = {
   kind?: TransactionKind;
   /** Sum of the paybacks linked to this row (a debit's reimbursements, or the linked part of a credit). */
   offset_total?: string;
-  /** `amount` minus `offset_total`: what is left to count. */
+  /** The part of a credit that settled a reminder someone owed you (not income, not a payback). Absent from older servers. */
+  reminder_total?: string;
+  /** `amount` minus `offset_total` and `reminder_total`: what is left to count. */
   effective_amount?: string;
   /** A capture the user should look at (possible duplicate, unsure parse). */
   needs_review?: boolean;
@@ -49,6 +51,10 @@ export type TransactionRow = {
   deleted_at: string | null;
   receipt_url: string | null;
   voice_url: string | null;
+  /** The row's calendar day in the user's timezone (`yyyy-MM-dd`). Absent from older servers and caches. */
+  local_date?: string;
+  /** True while `local_date` is after the user's today: the row counts nowhere until its day (see `isScheduledRow`). */
+  scheduled?: boolean;
 };
 
 /** One link between a credit and the debit it pays back (a friend's share of a hotel, a refund). */
@@ -66,6 +72,9 @@ export type TransactionOffset = {
 export type TransactionOffsetList = {
   items: TransactionOffset[];
   offset_total: string;
+  /** The part of a credit that settled a reminder you are owed; absent from older servers. */
+  reminder_total?: string;
+  /** What is left: a debit's real cost, a credit's unallocated part (nothing linked, nothing used for a reminder). */
   effective_amount: string;
 };
 
@@ -87,6 +96,11 @@ export type DayTransactionSummary = {
   fixed_credit_total?: string;
   net: string;
   transaction_count: number;
+};
+
+/** `GET /transactions/scheduled`: the live scheduled rows, soonest first (capped at 200). */
+export type ScheduledTransactionsResponse = {
+  items: TransactionRow[];
 };
 
 export type TransactionListPage = {

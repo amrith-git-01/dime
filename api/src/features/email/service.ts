@@ -12,7 +12,7 @@ import * as sends from './sends-repository';
 import type { PushSender } from '../notifications/emitter';
 import type { Publisher } from '../realtime/events';
 import { envPublisher } from '../realtime/publish';
-import { patch as patchSettings } from '../user-settings/service';
+import { patch as patchSettings, userToday } from '../user-settings/service';
 import { UnsubscribeSecretError, signUnsubscribeToken, unsubscribeUrl, verifyUnsubscribeToken } from './tokens';
 import type { DigestKind } from './tokens';
 
@@ -146,6 +146,7 @@ export async function sendDigest(deps: EmailDeps, input: { userId: string; perio
         dates: period.dates,
         budgetYear: period.budgetYear,
         budgetMonth: period.budgetMonth,
+        today: await userToday(deps.db, userId),
       }),
       unsubscribeUrls(deps.config, userId),
       deps.quote(),

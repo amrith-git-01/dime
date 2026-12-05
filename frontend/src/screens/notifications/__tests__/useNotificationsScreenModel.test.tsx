@@ -52,15 +52,15 @@ beforeEach(() => {
 });
 
 describe("useNotificationsScreenModel.handlePress (reminders)", () => {
-  it("opens the Reminders list on the reminder the notification is about", () => {
+  it("opens the detail of the reminder the notification is about", () => {
     press({ type: "reminder", reminderId: "r1" });
     expect(mockMarkRead).toHaveBeenCalledWith("n1");
-    expect(mockNav.navigate).toHaveBeenCalledWith("Reminders", { highlightId: "r1" });
+    expect(mockNav.navigate).toHaveBeenCalledWith("ReminderDetail", { reminderId: "r1" });
   });
 
   it("opens the plain list for a recurring item's lead reminder (no id)", () => {
     press({ type: "reminder", reminderId: null });
-    expect(mockNav.navigate).toHaveBeenCalledWith("Reminders", undefined);
+    expect(mockNav.navigate).toHaveBeenCalledWith("Reminders");
   });
 
   it("does nothing but mark it read for an action it does not know", () => {

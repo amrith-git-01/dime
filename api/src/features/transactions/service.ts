@@ -4,7 +4,7 @@ import { ConflictError, NotFoundError, StaleError, ValidationError } from '../..
 import { log } from '../../core/logging';
 import type { Db } from '../../core/db';
 import { isoUtc, isoUtcOrNull } from '../../core/timestamps';
-import { IST, addDays, dateKey, localDate, monthDates, monthKey, monthKeyOf, parseTimezone } from '../../core/timezone';
+import { IST, addDays, dateKey, lastSchedulableDate, localDate, monthDates, monthKey, monthKeyOf, parseTimezone, todayKey } from '../../core/timezone';
 import { existingBrandId, resolveBrandId } from '../brands/service';
 import { monthlyCapCents } from '../budgets/history';
 import { fetchMetaByIds, listVisibleIdName } from '../categories/repository';
@@ -19,7 +19,7 @@ import type { Publish } from '../realtime/events';
 import { signMediaUrls } from '../media/storage';
 import type { MediaStore, SignOptions } from '../media/storage';
 import { fetchByUserId } from '../user-settings/repository';
-import { resolveUserTimezone } from '../user-settings/service';
+import { resolveUserTimezone, userToday } from '../user-settings/service';
 import { settingsFromRow } from '../user-settings/snapshot';
 import { UNCATEGORIZED_KEY, budgetPicture, buildDaySummaries, dailyDebitSeries, debitByCategoryResponse, fixedFlexibleFields, totalsOf } from './aggregates';
 import { normalizedOrNull, payeeKey } from './dedupe';
@@ -27,7 +27,8 @@ import { inferKind } from './kind-rules';
 import { dayTotals, periodLedger } from './ledger';
 import * as repo from './repository';
 import type { NewTransactionRow } from './repository';
-import { assertNotTooFarAhead, defaultKind, kindFitsType } from './schemas';
+import { isScheduled } from './scheduled';
+import { assertWithinSchedulingHorizon, defaultKind, kindFitsType } from './schemas';
 import type {
   CounterpartyType,
   HomeOverviewResponse,
@@ -58,7 +59,14 @@ export interface TxContext {
    * alerts. Routes defer it with `waitUntil`, the queue consumer and the cron await it. Never throws into the write.
    */
   afterWrite?: AfterWrite | undefined;
+  /** The request's own timezone name: the user's "today" uses it only when the user stored none (`userToday`). */
+  timezone?: string | undefined;
+  /** The clock (ms) the request runs at; absent = `Date.now()`. Tests and the maturing sweep set it. */
+  nowMs?: number | undefined;
 }
+
+/** The user's local today (`YYYY-MM-DD`) for this request: rows dated after it are scheduled and count nowhere. */
+export const todayOf = (ctx: TxContext): Promise<string> => userToday(ctx.db, ctx.userId, ctx.timezone, ctx.nowMs ?? Date.now());
 
 /** Aggregate loaders only need the DB and the user (the budget alerts have no media config). */
 export type DbScope = Pick<TxContext, 'db' | 'userId'>;
@@ -75,6 +83,10 @@ interface Enrichment {
   signed: Map<string, string | null>;
   /** Cents of paybacks linked to each row id. */
   offsets: Map<string, number>;
+  /** Cents each credit (income or payback) paid of a reminder you are owed: not income, not a payback. */
+  reminders: Map<string, number>;
+  /** The user's local today: a row dated after it is `scheduled`. */
+  today: string;
 }
 
 const blank = (v: unknown): v is null | undefined | '' => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
@@ -94,15 +106,19 @@ async function loadEnrichment(
   ctx: TxContext,
   rows: readonly TransactionRow[],
   extraCategoryIds: readonly string[] = [],
+  knownToday?: string,
 ): Promise<Enrichment> {
   const ids = [...new Set([...categoryIdsOf(rows), ...extraCategoryIds.map((id) => id.toLowerCase())])];
   const stored = rows.flatMap((r) => [r.receipt_url, r.voice_url]);
-  const [meta, signed, offsets] = await Promise.all([
+  const credits = rows.filter((r) => r.kind === 'income' || r.kind === 'payback').map((r) => r.id);
+  const [meta, signed, offsets, reminders, today] = await Promise.all([
     fetchMetaByIds(ctx.db, ids, ctx.userId),
     stored.some((v) => typeof v === 'string' && v) ? signMediaUrls(ctx.storage, stored, ctx.media) : Promise.resolve(new Map<string, string | null>()),
     rows.some((r) => r.kind !== 'transfer') ? repo.offsetTotals(ctx.db, ctx.userId, rows.map((r) => r.id)) : Promise.resolve(new Map<string, number>()),
+    credits.length > 0 ? repo.reminderTotals(ctx.db, ctx.userId, credits) : Promise.resolve(new Map<string, number>()),
+    knownToday === undefined ? todayOf(ctx) : Promise.resolve(knownToday),
   ]);
-  return { meta, signed, offsets };
+  return { meta, signed, offsets, reminders, today };
 }
 
 function normalizeDetectedVia(value: unknown): string | null {
@@ -120,6 +136,9 @@ function toResponse(row: TransactionRow, enrichment: Enrichment): TransactionRes
   const cpType = typeof row.counterparty_type === 'string' ? row.counterparty_type.trim() : '';
   const media = (stored: string | null | undefined) => (typeof stored === 'string' && stored ? (enrichment.signed.get(stored) ?? null) : null);
   const offset = enrichment.offsets.get(row.id) ?? 0;
+  const reminder = enrichment.reminders.get(row.id) ?? 0;
+  // A row the backfill has not reached is placed in IST, like the ledger does.
+  const day = row.local_date ?? dateKey(localDate(IST, Date.parse(row.transaction_at)));
   return {
     id: String(row.id),
     user_id: String(row.user_id),
@@ -127,7 +146,8 @@ function toResponse(row: TransactionRow, enrichment: Enrichment): TransactionRes
     type: row.type,
     kind: row.kind ?? defaultKind(row.type, cpType),
     offset_total: formatCents(offset),
-    effective_amount: formatCents(decimalToCents(row.amount) - offset),
+    reminder_total: formatCents(reminder),
+    effective_amount: formatCents(decimalToCents(row.amount) - offset - reminder),
     needs_review: row.needs_review === 1,
     counterparty_name: name,
     counterparty_type: (COUNTERPARTY_TYPES.has(cpType) ? cpType : 'merchant') as CounterpartyType,
@@ -149,12 +169,19 @@ function toResponse(row: TransactionRow, enrichment: Enrichment): TransactionRes
     receipt_url: media(row.receipt_url),
     voice_url: media(row.voice_url),
     payment_hash: row.payment_hash ?? null,
+    local_date: day,
+    scheduled: isScheduled(day, enrichment.today),
   };
 }
 
 export async function enrichRows(ctx: TxContext, rows: readonly TransactionRow[]): Promise<TransactionResponse[]> {
+  return enrichRowsAt(ctx, rows);
+}
+
+/** `enrichRows` when the caller already knows the user's local today. */
+async function enrichRowsAt(ctx: TxContext, rows: readonly TransactionRow[], today?: string): Promise<TransactionResponse[]> {
   if (rows.length === 0) return [];
-  const enrichment = await loadEnrichment(ctx, rows);
+  const enrichment = await loadEnrichment(ctx, rows, [], today);
   return rows.map((row) => toResponse(row, enrichment));
 }
 
@@ -170,13 +197,25 @@ export async function listTransactions(ctx: TxContext, q: ListQuery): Promise<Tr
   const wantSummaries = q.offset === 0 && filters.from && filters.to && q.timezone && !filters.categoryId && !payee && !filters.recurringItemId;
   if (wantSummaries) parseTimezone(q.timezone ?? ''); // 400 for an unknown name; the days themselves are each row's stored local date
 
+  // Scheduled rows (dated after the user's today) are in no list: they have their own (`listScheduledTransactions`).
+  const today = await todayOf({ ...ctx, timezone: ctx.timezone ?? q.timezone });
   const [rows, totals] = await Promise.all([
-    repo.listPage(ctx.db, ctx.userId, { filters, limit: q.limit + 1, offset: q.offset }),
-    wantSummaries && filters.from && filters.to ? dayTotals(ctx.db, ctx.userId, { instants: { from: filters.from, to: filters.to } }) : Promise.resolve([]),
+    repo.listPage(ctx.db, ctx.userId, { filters, limit: q.limit + 1, offset: q.offset, today }),
+    wantSummaries && filters.from && filters.to ? dayTotals(ctx.db, ctx.userId, { instants: { from: filters.from, to: filters.to }, today }) : Promise.resolve([]),
   ]);
   const hasMore = rows.length > q.limit;
-  const items = await enrichRows(ctx, hasMore ? rows.slice(0, q.limit) : rows);
+  const items = await enrichRowsAt(ctx, hasMore ? rows.slice(0, q.limit) : rows, today);
   return { items, has_more: hasMore, day_summaries: buildDaySummaries(totals) };
+}
+
+/**
+ * `GET /transactions/scheduled`: the user's live scheduled rows (dated after their local today), soonest first by day and then time.
+ * Not paged: at most `SCHEDULED_LIST_CAP` (200) rows, far more than two months of scheduled entries hold in practice.
+ */
+export async function listScheduledTransactions(ctx: TxContext): Promise<{ items: TransactionResponse[] }> {
+  const today = await todayOf(ctx);
+  const rows = await repo.listScheduled(ctx.db, ctx.userId, today);
+  return { items: await enrichRowsAt(ctx, rows, today) };
 }
 
 export async function getTransaction(ctx: TxContext, id: string): Promise<TransactionResponse> {
@@ -196,8 +235,9 @@ export async function monthSummary(
   input: { year: number; month: number; timezone: string },
 ): Promise<MonthSummaryResponse> {
   parseTimezone(input.timezone); // 400 for an unknown name; the month is the rows' stored month, whatever the device says
+  const today = await todayOf({ ...ctx, timezone: ctx.timezone ?? input.timezone });
   const [ledger, cap] = await Promise.all([
-    periodLedger(ctx.db, ctx.userId, { dates: monthDates(input.year, input.month) }),
+    periodLedger(ctx.db, ctx.userId, { dates: monthDates(input.year, input.month), today }),
     monthlyCapCents(ctx.db, ctx.userId, monthKey(input.year, input.month)),
   ]);
   const debitByCategory = debitByCategoryResponse(ledger.spendByCategory);
@@ -229,16 +269,18 @@ const WEEK_DAYS = 7;
  * together, then one categories query (top categories and recent rows together) and one media
  * signing call. "Spent today" is the last day of the 7-day series.
  */
-export async function homeOverview(ctx: TxContext, timezone: string, nowMs: number = Date.now()): Promise<HomeOverviewResponse> {
+export async function homeOverview(ctx: TxContext, timezone: string, nowMs: number = ctx.nowMs ?? Date.now()): Promise<HomeOverviewResponse> {
   const tz = parseTimezone(timezone);
   const today = localDate(tz, nowMs);
+  // What counts is capped at the user's own today (the zone their rows are filed in); the 7-day series follows the device.
+  const cutoff = await userToday(ctx.db, ctx.userId, timezone, nowMs);
   const days = Array.from({ length: WEEK_DAYS }, (_, i) => addDays(today, i - (WEEK_DAYS - 1)));
 
   const [ledger, cap, weekTotals, recent] = await Promise.all([
-    periodLedger(ctx.db, ctx.userId, { dates: monthDates(today.year, today.month) }),
+    periodLedger(ctx.db, ctx.userId, { dates: monthDates(today.year, today.month), today: cutoff }),
     monthlyCapCents(ctx.db, ctx.userId, monthKeyOf(today)),
-    dayTotals(ctx.db, ctx.userId, { dates: { from: dateKey(days[0] ?? today), to: dateKey(today) } }),
-    repo.listPage(ctx.db, ctx.userId, { filters: {}, limit: RECENT_COUNT, offset: 0 }),
+    dayTotals(ctx.db, ctx.userId, { dates: { from: dateKey(days[0] ?? today), to: dateKey(today) }, today: cutoff }),
+    repo.listPage(ctx.db, ctx.userId, { filters: {}, limit: RECENT_COUNT, offset: 0, today: cutoff }),
   ]);
 
   // Everyday spending only: fixed (recurring) money is shown as its own split, not as a "top category".
@@ -251,6 +293,7 @@ export async function homeOverview(ctx: TxContext, timezone: string, nowMs: numb
     ctx,
     recent,
     top.flatMap((t) => (t.id ? [t.id] : [])),
+    cutoff,
   );
 
   const top_categories: TopCategoryRow[] = top.map(({ id, cents }) => {
@@ -329,14 +372,25 @@ export function monthOfRow(row: Pick<TransactionRow, 'month_key' | 'transaction_
 /** True when a row of this kind moves spend (and so the budget alerts): income and transfers never do. */
 const movesSpend = (kind: TransactionKind | undefined): boolean => kind === 'spend' || kind === 'payback';
 
-/** Runs the caller's `afterWrite` for the months of the affected rows; a failure is logged, never raised into the write. */
-export async function afterSpendWrite(ctx: TxContext, rows: readonly Pick<TransactionRow, 'kind' | 'month_key' | 'transaction_at'>[]): Promise<void> {
-  const months = [...new Set(rows.filter((r) => movesSpend(r.kind)).map(monthOfRow))];
-  if (months.length === 0 || !ctx.afterWrite) return;
+/**
+ * Runs the caller's `afterWrite` for the months of the affected rows; a failure is logged, never raised into the write. A scheduled
+ * row (dated after the user's today) moves nothing yet, so it raises no re-check (the maturing sweep does it on its day); the OLD
+ * state of a row that moved into the future is still passed in, so its previous month is re-checked.
+ */
+export async function afterSpendWrite(
+  ctx: TxContext,
+  rows: readonly (Pick<TransactionRow, 'kind' | 'month_key' | 'transaction_at'> & { local_date?: string | null | undefined })[],
+): Promise<void> {
+  if (!ctx.afterWrite) return;
+  const spending = rows.filter((r) => movesSpend(r.kind));
+  if (spending.length === 0) return;
   try {
+    const today = await todayOf(ctx);
+    const months = [...new Set(spending.filter((r) => !isScheduled(r.local_date, today)).map(monthOfRow))];
+    if (months.length === 0) return;
     await ctx.afterWrite(months);
   } catch (err) {
-    log.error('after_write_failed', { err, months });
+    log.error('after_write_failed', { err });
   }
 }
 
@@ -412,7 +466,7 @@ export async function createTransaction(ctx: TxContext, input: NewTransactionInp
     resolveCategory(ctx, input, Boolean(input.recurringItemId)),
     findExisting(ctx, input),
     pickBrand(ctx.db, input.brandId, name, input.counterpartyType),
-    input.localDate ? Promise.resolve(null) : resolveUserTimezone(ctx.db, ctx.userId, input.timezone),
+    resolveUserTimezone(ctx.db, ctx.userId, input.timezone),
   ]);
   if (existing) return { kind: 'existing', id: existing.id };
   // Recurring-scope categories belong to recurring items: only the poster (which sets `recurringItemId`, and is trusted) may use one.
@@ -421,12 +475,33 @@ export async function createTransaction(ctx: TxContext, input: NewTransactionInp
 
   const txKind = input.kind ?? defaultKind(input.type, input.counterpartyType);
   if (!kindFitsType(txKind, input.type)) throw new ValidationError(KIND_MISMATCH);
-  const day = input.localDate ?? dateKey(localDate(tz as string, input.transactionAt.ms));
+  let day = input.localDate ?? dateKey(localDate(tz, input.transactionAt.ms));
+  let transactionAt = input.transactionAt;
+  const detectedVia = input.detectedVia || 'manual';
+
+  // A day after the user's today makes the row SCHEDULED: it counts nowhere until then. A typed date may be at most 2 months ahead
+  // (refused beyond). A capture (receipt, voice note, SMS) cannot really be from the future: one dated within the horizon is kept as
+  // parsed and put in review; one beyond it is a misread (an OCR'd 2099) and would sit scheduled forever, so it is dated now instead,
+  // also in review. The recurring poster is server-side and never refused here.
+  const nowMs = ctx.nowMs ?? Date.now();
+  const today = todayKey(tz, nowMs);
+  let scheduled = isScheduled(day, today);
+  let capturedAhead = false;
+  if (scheduled && !input.recurringItemId) {
+    if (detectedVia === 'manual') assertWithinSchedulingHorizon(day, lastSchedulableDate(today));
+    else {
+      capturedAhead = true;
+      if (day > lastSchedulableDate(today)) {
+        transactionAt = { ms: nowMs, iso: new Date(nowMs).toISOString() };
+        day = today;
+        scheduled = false;
+      }
+    }
+  }
 
   const duplicateOf = input.recurringItemId
     ? null
-    : await repo.findPossibleDuplicate(ctx.db, ctx.userId, { type: input.type, amountCents: decimalToCents(input.amount), payeeKey: payeeKey(normalized, name), localDate: day });
-  const detectedVia = input.detectedVia || 'manual';
+    : await repo.findPossibleDuplicate(ctx.db, ctx.userId, { type: input.type, amountCents: decimalToCents(input.amount), payeeKey: payeeKey(normalized, name), localDate: day, today });
 
   const row: NewTransactionRow = {
     user_id: ctx.userId,
@@ -435,7 +510,7 @@ export async function createTransaction(ctx: TxContext, input: NewTransactionInp
     kind: txKind,
     note: input.note ?? null,
     detected_via: detectedVia,
-    transaction_at: input.transactionAt.iso,
+    transaction_at: transactionAt.iso,
     local_date: day,
     month_key: day.slice(0, 7),
     category_id: categoryId,
@@ -447,7 +522,8 @@ export async function createTransaction(ctx: TxContext, input: NewTransactionInp
     recurring_item_id: input.recurringItemId ?? null,
     recurring_occurrence: input.recurringOccurrence ?? null,
     brand_id: brandId,
-    needs_review: Boolean(input.needsReview) || (duplicateOf !== null && CAPTURE_SOURCES.has(detectedVia)),
+    needs_review: Boolean(input.needsReview) || (duplicateOf !== null && CAPTURE_SOURCES.has(detectedVia)) || capturedAhead,
+    matures_pending: scheduled,
   };
   if (input.counterpartyType) row.counterparty_type = input.counterpartyType;
 
@@ -465,7 +541,7 @@ export async function createTransaction(ctx: TxContext, input: NewTransactionInp
     throw err;
   }
   await emit(ctx.publish, [inserted('transactions', stored)]);
-  await afterSpendWrite(ctx, [stored]);
+  await afterSpendWrite({ ...ctx, timezone: input.timezone ?? ctx.timezone }, [stored]);
   return { kind: 'created', id: stored.id, categoryId, txKind, localDate: day, monthKey: row.month_key, possibleDuplicateOf: duplicateOf };
 }
 
@@ -574,13 +650,23 @@ export async function updateTransaction(ctx: TxContext, id: string, body: Transa
     patch['counterparty_name'] = name;
     patch['counterparty_normalized'] = normalizedOrNull(name);
   }
+  let lockLinks = false;
   // The day follows the instant only when the instant moved (an echoed-back time keeps the day it was filed under).
   if (body.transaction_at && body.transaction_at.iso !== existing.transaction_at) {
-    if (body.transaction_at.ms !== Date.parse(existing.transaction_at)) assertNotTooFarAhead(body.transaction_at.ms); // an echoed-back stored time is never refused
-    const day = dateKey(localDate(await resolveUserTimezone(ctx.db, ctx.userId), body.transaction_at.ms));
+    const tz = await resolveUserTimezone(ctx.db, ctx.userId, ctx.timezone);
+    const day = dateKey(localDate(tz, body.transaction_at.ms));
+    const today = todayKey(tz, ctx.nowMs ?? Date.now());
+    // The 2-month limit applies to a time the client CHANGED (an echoed-back stored time is never refused). A row that is linked to a
+    // payback or settles a reminder cannot move into the future: scheduled rows are not part of either until their day (enforced in
+    // the UPDATE itself, see `lockLinks` below, so a link made at the same moment cannot slip through).
+    if (isScheduled(day, today) && body.transaction_at.ms !== Date.parse(existing.transaction_at)) {
+      assertWithinSchedulingHorizon(day, lastSchedulableDate(today));
+      lockLinks = !isScheduled(existing.local_date, today);
+    }
     patch['transaction_at'] = body.transaction_at.iso;
     patch['local_date'] = day;
     patch['month_key'] = day.slice(0, 7);
+    patch['matures_pending'] = isScheduled(day, today);
   }
 
   // A picked brand wins. Otherwise the brand follows the payee name: re-resolved whenever brand_id is sent (the app
@@ -591,15 +677,32 @@ export async function updateTransaction(ctx: TxContext, id: string, body: Transa
   }
 
   const guard = body.expected_updated_at ? (existing.updated_at ?? existing.created_at) : undefined;
-  const row = await repo.updateForUser(ctx.db, ctx.userId, id, patch, guard);
+  const row = await repo.updateForUser(ctx.db, ctx.userId, id, patch, guard, { onlyIfUnlinked: lockLinks });
   if (!row) {
-    // Gone, or (with the guard) changed between the read and the write.
-    if (guard !== undefined && (await repo.fetchActive(ctx.db, ctx.userId, id))) throw new StaleError();
+    // Gone, linked meanwhile (when scheduling it), or (with the guard) changed between the read and the write.
+    const current = await repo.fetchActive(ctx.db, ctx.userId, id);
+    if (current && lockLinks) await assertNotLinked(ctx, current);
+    if (guard !== undefined && current) throw new StaleError();
     throw new NotFoundError(NOT_FOUND);
   }
   await emit(ctx.publish, [changed('transactions', row)]);
   await afterSpendWrite(ctx, [existing, row]);
   return (await enrichRows(ctx, [row]))[0] as TransactionResponse;
+}
+
+const LINKED_CANNOT_SCHEDULE = 'This transaction is linked to a payback or settles a reminder. Unlink it before dating it in the future.';
+
+/**
+ * A row with links (paybacks, reminder payments) cannot be scheduled: neither side of a link counts while a row is scheduled. The
+ * UPDATE enforces it; this only names the 422 when that UPDATE wrote nothing.
+ */
+async function assertNotLinked(ctx: TxContext, row: TransactionRow): Promise<void> {
+  const [linked, settled, paid] = await Promise.all([
+    repo.offsetTotals(ctx.db, ctx.userId, [row.id]),
+    repo.reminderTotals(ctx.db, ctx.userId, [row.id]),
+    repo.hasReminderPayment(ctx.db, ctx.userId, row.id),
+  ]);
+  if ((linked.get(row.id) ?? 0) > 0 || (settled.get(row.id) ?? 0) > 0 || paid) throw new ValidationError(LINKED_CANNOT_SCHEDULE);
 }
 
 /**
@@ -614,11 +717,17 @@ async function ensureOffsetsStillFit(
 ): Promise<void> {
   if (existing.kind === 'transfer') return;
   const linked = (await repo.offsetTotals(ctx.db, ctx.userId, [existing.id])).get(existing.id) ?? 0;
-  if (linked === 0) return;
-  if (next.type !== existing.type || next.kind === 'transfer' || (existing.kind === 'spend') !== (next.kind === 'spend')) {
+  // A credit's pool also holds what it paid of a reminder you are owed.
+  const settled = existing.kind === 'income' || existing.kind === 'payback' ? ((await repo.reminderTotals(ctx.db, ctx.userId, [existing.id])).get(existing.id) ?? 0) : 0;
+  if (linked === 0 && settled === 0) return;
+  if (linked > 0 && (next.type !== existing.type || next.kind === 'transfer' || (existing.kind === 'spend') !== (next.kind === 'spend'))) {
     throw new ValidationError('Unlink the paybacks of this transaction before changing its type or kind.');
   }
-  if (next.amountCents < linked) throw new ValidationError('The amount cannot be less than the paybacks already linked to this transaction.');
+  if (next.amountCents < linked + settled) {
+    throw new ValidationError(
+      settled > 0 ? 'The amount cannot be less than what is already linked or used to settle a reminder.' : 'The amount cannot be less than the paybacks already linked to this transaction.',
+    );
+  }
 }
 
 /**
@@ -661,7 +770,7 @@ export async function restoreTransaction(ctx: TxContext, id: string): Promise<Tr
   if (!existing.deleted_at) return (await enrichRows(ctx, [existing]))[0] as TransactionResponse;
   let row: TransactionRow | null;
   try {
-    row = await repo.restoreRow(ctx.db, ctx.userId, id);
+    row = await repo.restoreRow(ctx.db, ctx.userId, id, await todayOf(ctx));
   } catch (err) {
     if (isUniqueViolation(err)) throw new ConflictError('That recurring occurrence has a transaction again. Remove it to restore this one.');
     throw err;

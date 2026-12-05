@@ -6,6 +6,7 @@ import type { Window } from '../transactions/ledger';
 import type { TransactionRow } from '../transactions/schemas';
 import { enrichRows } from '../transactions/service';
 import type { DbScope, TxContext } from '../transactions/service';
+import { userToday } from '../user-settings/service';
 import { rollUpIncome, rollUpSpend } from './rollup';
 import type { MonthInsightsResponse } from './schemas';
 
@@ -25,7 +26,9 @@ export async function monthInsightsData(
 ): Promise<MonthInsightsData> {
   const { year, month } = input;
   const tz = parseTimezone(input.timezone);
-  const window: Window = { dates: monthDates(year, month) };
+  const nowMs = opts.nowMs ?? Date.now();
+  // Scheduled rows (dated after the user's today) are in no figure.
+  const window: Window = { dates: monthDates(year, month), today: await userToday(ctx.db, ctx.userId, input.timezone, nowMs) };
 
   const [ledger, days, payees, topRows] = await Promise.all([
     periodLedger(ctx.db, ctx.userId, window),
@@ -40,7 +43,7 @@ export async function monthInsightsData(
   return {
     year,
     month,
-    today: dateKey(localDate(tz, opts.nowMs ?? Date.now())),
+    today: dateKey(localDate(tz, nowMs)),
     summary: {
       credit_total: formatCents(totals.creditCents),
       debit_total: formatCents(totals.debitCents),

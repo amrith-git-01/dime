@@ -48,10 +48,15 @@ function handleNotificationAction(
   }
 
   if (target.type === "reminder") {
-    navigationRef.navigate("Main", {
-      screen: "Reminders",
-      params: target.reminderId ? { highlightId: target.reminderId } : undefined,
-    });
+    // Without an id (a recurring item's lead reminder) the list opens as it is.
+    if (target.reminderId) {
+      navigationRef.navigate("Main", {
+        screen: "ReminderDetail",
+        params: { reminderId: target.reminderId },
+      });
+    } else {
+      navigationRef.navigate("Main", { screen: "Reminders" });
+    }
     return true;
   }
 

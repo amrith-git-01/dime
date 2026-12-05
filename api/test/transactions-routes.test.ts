@@ -100,6 +100,7 @@ describe('GET /transactions', () => {
       type: 'debit',
       kind: 'spend',
       offset_total: '0.00',
+      reminder_total: '0.00',
       effective_amount: '480.00',
       needs_review: false,
       counterparty_name: ' Swiggy ',
@@ -122,6 +123,8 @@ describe('GET /transactions', () => {
       receipt_url: null,
       voice_url: null,
       payment_hash: null,
+      local_date: '2026-10-04',
+      scheduled: false,
     });
   });
 
@@ -345,6 +348,8 @@ describe('GET /transactions/{id}', () => {
 
 describe('GET /transactions/month-summary', () => {
   it('uses the half-open month in the user timezone', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2027-01-05T08:00:00Z')); // after the month: nothing below is scheduled
     await seedFood();
     await seedTransaction({ amount: '600', type: 'credit', transaction_at: '2026-11-30T18:30:00.000Z' }); // first instant of December IST
     await seedTransaction({ amount: '400', type: 'credit', transaction_at: '2026-12-15T00:00:00.000Z' });
@@ -659,6 +664,7 @@ describe('POST /transactions', () => {
       local_date: '2026-10-04',
       month_key: '2026-10',
       needs_review: 0,
+      matures_pending: 0,
     });
   });
 
@@ -794,6 +800,8 @@ describe('POST /transactions: budget evaluation, notifications and push (backgro
     const res = await postTx(debitBody()); // no ExecutionContext
     expect(res.status).toBe(201);
     await vi.waitFor(async () => expect(await rowsOf('notifications')).toHaveLength(1));
+    // The push follows the row: wait for it too, or it lands in the next test (after this test's stub is gone) and prunes that test's token.
+    await vi.waitFor(() => expect(stub.find('POST', '/--/api/v2/push/send')).toHaveLength(1));
   });
 
   it('emits only "over" when one debit crosses both thresholds, and no push when the insert conflicts (deduped)', async () => {
@@ -1131,17 +1139,22 @@ describe('input bounds (R8)', () => {
     expect((await patch({ amount: '10000000' })).status).toBe(200);
   });
 
-  it('transaction_at: not before 2000-01-01, not more than two days ahead (a clock skew is fine, a typo is not)', async () => {
+  it('transaction_at: not before 2000-01-01, not more than 2 calendar months ahead of the user today (a typo is not fine)', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.parse('2026-10-20T08:00:00Z'));
+    vi.setSystemTime(Date.parse('2026-10-20T08:00:00Z')); // 20 Oct in IST: the last day allowed is 20 Dec
     expect((await postTx(createBody({ transaction_at: '1999-12-31T23:59:59Z' }))).status).toBe(422);
     expect((await postTx(createBody({ transaction_at: '2000-01-01T00:00:00Z' }))).status).toBe(201);
-    expect((await postTx(createBody({ transaction_at: '2026-10-22T07:59:00Z' }))).status).toBe(201); // 1 day 23 h 59 m ahead
-    expect((await postTx(createBody({ transaction_at: '2026-10-22T08:01:00Z' }))).status).toBe(422);
+    expect((await postTx(createBody({ transaction_at: '2026-10-22T08:01:00Z' }))).status).toBe(201); // scheduled
+    expect((await postTx(createBody({ transaction_at: '2026-12-20T18:29:59Z' }))).status).toBe(201); // 20 Dec 23:59:59 IST
+    const tooFar = await postTx(createBody({ transaction_at: '2026-12-20T18:30:00Z' })); // 21 Dec 00:00 IST
+    expect(tooFar.status).toBe(422);
+    expect(JSON.stringify(await tooFar.json())).toContain('A transaction can be dated at most 2 months ahead.');
     expect((await postTx(createBody({ transaction_at: '2030-01-01T00:00:00Z' }))).status).toBe(422);
     const patch = (json: unknown) => call(`/api/v1/transactions/${TX}`, { method: 'PATCH', json });
     await seedTransaction({ id: TX, amount: '480.00', type: 'debit', counterparty_name: 'Swiggy' });
     expect((await patch({ transaction_at: '2031-01-01T00:00:00Z' })).status).toBe(422);
+    expect((await patch({ transaction_at: '2026-12-20T18:30:00Z' })).status).toBe(422);
+    expect((await patch({ transaction_at: '2026-12-20T18:29:59Z' })).status).toBe(200);
     expect((await patch({ transaction_at: '1990-01-01T00:00:00Z' })).status).toBe(422);
   });
 });

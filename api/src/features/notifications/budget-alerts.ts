@@ -4,7 +4,7 @@ import { defer } from '../../core/background';
 import { all, chunks, placeholders, run } from '../../core/db';
 import type { Db } from '../../core/db';
 import type { AppBindings } from '../../core/env';
-import { IST, localDate, monthDates, monthKeyOf, parseMonthKey, parseTimezone } from '../../core/timezone';
+import { IST, localDate, monthDates, monthKeyOf, parseMonthKey, parseTimezone, todayKey } from '../../core/timezone';
 import { categoryCapsCents, monthlyCapCents } from '../budgets/history';
 import { fetchMetaByIds } from '../categories/repository';
 import type { CategoryMeta } from '../categories/repository';
@@ -143,13 +143,16 @@ export async function reconcileBudgetAlerts(
   opts: ReconcileOptions = {},
 ): Promise<void> {
   const tz = userTimezone(settings, opts.timezone);
-  const currentMonth = monthKeyOf(localDate(tz, opts.nowMs ?? Date.now()));
+  const nowMs = opts.nowMs ?? Date.now();
+  const currentMonth = monthKeyOf(localDate(tz, nowMs));
+  // Scheduled rows (dated after the user's today) are not spend yet: a month's figures stop at today.
+  const today = todayKey(tz, nowMs);
 
   for (const month of new Set(months)) {
     const ym = parseMonthKey(month);
     if (!ym) continue;
     const [ledger, monthlyCap, categoryCaps, existing] = await Promise.all([
-      periodLedger(db, userId, { dates: monthDates(ym.year, ym.month) }),
+      periodLedger(db, userId, { dates: monthDates(ym.year, ym.month), today }),
       settings.budget_monthly_alerts_enabled ? monthlyCapCents(db, userId, month) : Promise.resolve(0),
       settings.budget_category_alerts_enabled ? categoryCapsCents(db, userId, month) : Promise.resolve(new Map<string, number>()),
       existingAlerts(db, userId, month),

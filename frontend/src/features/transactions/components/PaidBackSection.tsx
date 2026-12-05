@@ -120,8 +120,10 @@ export const PaidBackSection = memo(function PaidBackSection({
   const summary = offsets
     ? isSpend
       ? `${formatInrAmount(offsets.offset_total)} paid back · costs you ${formatInrAmount(offsets.effective_amount)}`
-      : creditSummary(kind, offsets.offset_total, offsets.effective_amount)
+      : creditSummary(kind, offsets.offset_total, offsets.effective_amount, offsets.reminder_total)
     : null;
+  // A credit that only settled a reminder has no links to list, but its summary still says where the money went.
+  const showSummary = summary !== null && (items.length > 0 || (!isSpend && toPaise(offsets?.reminder_total ?? "0") > 0));
 
   return (
     <View style={styles.section}>
@@ -130,7 +132,7 @@ export const PaidBackSection = memo(function PaidBackSection({
         <ActivityIndicator size="small" color={colors.accentText} />
       ) : (
         <>
-          {summary && items.length > 0 ? <Text style={styles.summary}>{summary}</Text> : null}
+          {summary && showSummary ? <Text style={styles.summary}>{summary}</Text> : null}
           {items.map((item) => (
             <View key={item.id} style={styles.linkRow}>
               <View style={styles.linkText}>

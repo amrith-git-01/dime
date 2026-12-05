@@ -36,6 +36,21 @@ describe("transactionBadges", () => {
     expect(transactionBadges(row({ type: "credit", kind: "payback", offset_total: "1000.00" }))).toEqual(["payback"]);
   });
 
+  it("marks a row dated after today as scheduled, first, and stops once its day has come", () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 11, 1, 12, 0, 0));
+    try {
+      expect(transactionBadges(row({ kind: "spend", local_date: "2026-12-05", scheduled: true }))).toEqual(["scheduled"]);
+      expect(transactionBadges(row({ kind: "transfer", local_date: "2026-12-05", needs_review: true }))).toEqual([
+        "scheduled",
+        "transfer",
+        "review",
+      ]);
+      expect(transactionBadges(row({ kind: "spend", local_date: "2026-12-01", scheduled: true }))).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("keeps transfer and review badges in order", () => {
     expect(transactionBadges(row({ kind: "transfer", needs_review: true }))).toEqual(["transfer", "review"]);
   });
@@ -54,5 +69,26 @@ describe("creditSummary", () => {
 
   it("says what is left of a refund lowers spend", () => {
     expect(creditSummary("payback", "300.00", "200.00")).toContain("lowers your spend");
+  });
+
+  // The rupee formatter puts a (non-breaking) space after the sign.
+  const plain = (text: string): string => text.replace(/\s+/g, " ");
+
+  it("names the part that settled a reminder next to the part that paid back spends", () => {
+    expect(plain(creditSummary("income", "200.00", "500.00", "300.00"))).toBe(
+      "₹ 200.00 pays back spends · ₹ 300.00 settled a reminder · the other ₹ 500.00 counts as income",
+    );
+  });
+
+  it("says a credit that only settled a reminder is not income, with no link wording", () => {
+    const text = plain(creditSummary("income", "0.00", "0.00", "200.00"));
+    expect(text).toBe("₹ 200.00 settled a reminder, so it isn't income");
+    expect(text).not.toContain("pays back");
+  });
+
+  it("a refund that settled a reminder lowers spend only by what is left", () => {
+    expect(plain(creditSummary("payback", "0.00", "100.00", "300.00"))).toBe(
+      "₹ 300.00 settled a reminder · the other ₹ 100.00 lowers your spend",
+    );
   });
 });

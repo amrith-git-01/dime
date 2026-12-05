@@ -223,7 +223,7 @@ export function useHomeScreenModel(): HomeBentoContentProps {
 
   const onReminderPress = useCallback(
     (reminder: Reminder) => {
-      navigation.navigate("Reminders", { highlightId: reminder.id });
+      navigation.navigate("ReminderDetail", { reminderId: reminder.id });
     },
     [navigation],
   );

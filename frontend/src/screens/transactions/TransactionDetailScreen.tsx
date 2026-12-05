@@ -22,6 +22,7 @@ import { radius } from "@/constants/radius";
 import { spacing } from "@/constants/spacing";
 import { tourTargetIds } from "@/constants/tourTargetIds";
 import { PaidBackSection, TransactionKindBadge } from "@/features/transactions/components";
+import { isScheduledRow } from "@/features/transactions/utils/scheduled";
 import {
   formatTransactionListAmount,
   mapTransactionRowToUi,
@@ -230,11 +231,14 @@ export default function TransactionDetailScreen() {
                 value={hasNote ? transaction.note!.trim() : "—"}
                 isLast
               />
-              <PaidBackSection
-                transaction={transaction}
-                disabled={model.isSample}
-                openPickerOnMount={model.openPaidBack}
-              />
+              {/* A scheduled row counts nowhere until its day, so it cannot be linked yet. */}
+              {isScheduledRow(transaction) ? null : (
+                <PaidBackSection
+                  transaction={transaction}
+                  disabled={model.isSample}
+                  openPickerOnMount={model.openPaidBack}
+                />
+              )}
             </ScrollView>
             <View style={styles.actionsRow}>
               <View style={styles.actionSlot}>

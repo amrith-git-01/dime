@@ -54,6 +54,8 @@ export type MainStackParamList = {
   BrokeReport: { periodKey: string };
   /** `highlightId`: a reminder to scroll to and tint (from a notification or Home). */
   Reminders: { highlightId?: string } | undefined;
+  /** One reminder, with everything to do with it (from the Budgets card, Home's Upcoming card and notifications). */
+  ReminderDetail: { reminderId: string };
   /** When reminders fire, quiet hours, My UPI ID (from the Reminders list, the nudge prompt and the Settings hub). */
   ReminderSettings: undefined;
   /** `reminder`: the one to edit; omit to add a new one. */

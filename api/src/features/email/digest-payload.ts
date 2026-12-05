@@ -1,6 +1,6 @@
 import { formatCents, toCents } from '../../core/decimal';
 import type { Db } from '../../core/db';
-import { IST, localDate, monthDates, monthKey } from '../../core/timezone';
+import { IST, localDate, monthDates, monthKey, todayKey } from '../../core/timezone';
 import { monthlyCapCents } from '../budgets/history';
 import { fetchMetaByIds } from '../categories/repository';
 import { rollUpIncome, rollUpSpend } from '../insights/rollup';
@@ -41,9 +41,11 @@ function ranked(rows: readonly { display_name: string; total: string; cents: num
 
 export async function buildDigestPayload(
   db: Db,
-  input: { userId: string; dates: { from: string; to: string }; budgetYear: number; budgetMonth: number },
+  input: { userId: string; dates: { from: string; to: string }; budgetYear: number; budgetMonth: number; today?: string },
 ): Promise<DigestPayload> {
-  const window: Window = { dates: input.dates };
+  // Scheduled rows (dated after the user's today) are in no figure.
+  const today = input.today ?? todayKey(IST, Date.now());
+  const window: Window = { dates: input.dates, today };
   const [ledger, payeeRows, topRows] = await Promise.all([
     periodLedger(db, input.userId, window),
     payeeTotals(db, input.userId, window),
@@ -56,7 +58,7 @@ export async function buildDigestPayload(
 
   const [categories, budget] = await Promise.all([
     categoryMix(db, input.userId, ledger.flexSpendByCategory, flexibleSpend),
-    budgetRemaining(db, input.userId, input.budgetYear, input.budgetMonth),
+    budgetRemaining(db, input.userId, input.budgetYear, input.budgetMonth, today),
   ]);
 
   return {
@@ -111,10 +113,10 @@ async function categoryMix(
 }
 
 /** Budget progress of the budget month: that month's cap (from the budget history) against the spend that counts toward it. */
-async function budgetRemaining(db: Db, userId: string, year: number, month: number): Promise<{ line: string; pct: number | null }> {
+async function budgetRemaining(db: Db, userId: string, year: number, month: number, today: string): Promise<{ line: string; pct: number | null }> {
   const monthlyCents = await monthlyCapCents(db, userId, monthKey(year, month));
   if (monthlyCents <= 0) return { line: 'No budget set', pct: null };
-  const monthLedger = await periodLedger(db, userId, { dates: monthDates(year, month) });
+  const monthLedger = await periodLedger(db, userId, { dates: monthDates(year, month), today });
   const remaining = monthlyCents - monthLedger.budgetSpendCents;
   return {
     line: `${formatInr(formatCents(remaining))} / ${formatInr(formatCents(monthlyCents))}`,

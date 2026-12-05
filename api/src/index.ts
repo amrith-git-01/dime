@@ -8,6 +8,7 @@ import { SWEEP_CRON, runSweep } from './features/ingest/sweep';
 import { postDueRecurring } from './features/recurring/poster';
 import { sendDueReminders } from './features/reminders/sender';
 import { backfillLocalDates, backfillPayeeKeys } from './features/transactions/backfill';
+import { MATURING_CRON, matureScheduled } from './features/transactions/maturing';
 
 export { UserHub } from './features/realtime/user-hub';
 
@@ -46,6 +47,10 @@ export default {
         return;
       case EMAIL_DIGEST_CRON:
         await runDigestCron(env, controller.scheduledTime);
+        return;
+      case MATURING_CRON:
+        // Hourly: scheduled transactions whose day has arrived start counting, so their months' budget alerts are re-checked.
+        await matureScheduled(env.DB, controller.scheduledTime);
         return;
       default:
         log.warn('scheduled_unknown_cron', { cron: controller.cron });

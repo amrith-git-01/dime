@@ -220,6 +220,17 @@ describe("reminder mutations", () => {
     expect(completeReminder).toHaveBeenCalledWith("a", undefined, "300.00");
   });
 
+  it("completing a receive reminder with a transaction keeps it on the list until the refetch (the server may record a part payment)", async () => {
+    (completeReminder as jest.Mock).mockResolvedValue(reminder("a"));
+    const hook = renderHookWithClient(queryClient, useCompleteReminderMutation);
+    await hook.act(async () => {
+      await hook.current.mutateAsync({ reminder: { id: "a", cadence: "none", direction: "receive" }, transactionId: "t1" });
+    });
+    expect(ids()).toEqual(["a", "b"]);
+    expect(completeReminder).toHaveBeenCalledWith("a", "t1", undefined);
+    expect(queryClient.getQueryState(OPEN_KEY)?.isInvalidated).toBe(true);
+  });
+
   it("a failed completion restores the row", async () => {
     (completeReminder as jest.Mock).mockRejectedValue(new Error("nope"));
     const hook = renderHookWithClient(queryClient, useCompleteReminderMutation);

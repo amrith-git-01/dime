@@ -1,5 +1,7 @@
 import { batch } from '../../core/db';
 import type { Db } from '../../core/db';
+import { notScheduledSql } from '../transactions/scheduled';
+import { userToday } from '../user-settings/service';
 import { similarityOfSets, trigramSequence, trigramSet, wordSimilarityOf } from './trigram';
 
 /**
@@ -37,14 +39,16 @@ export async function resolveEntities(db: Db, userId: string, p: { phrases: read
   const phrases = [...new Set(p.phrases.map((x) => x.trim().toLowerCase()).filter((x) => Array.from(x).length >= 2))].slice(0, MAX_PHRASES);
   if (phrases.length === 0) return { matches: [] };
 
+  // Scheduled rows (dated after the user's today) count nowhere, so a payee that only has those is not known yet.
+  const today = await userToday(db, userId);
   const [payeeRows, categoryRows] = await batch<Record<string, unknown>>(db, [
     db
       .prepare(
         `SELECT payee_key AS key, counterparty_name AS name, COUNT(*) AS n FROM transactions
-         WHERE user_id = ? AND deleted_at IS NULL AND counterparty_name IS NOT NULL
+         WHERE user_id = ? AND deleted_at IS NULL AND counterparty_name IS NOT NULL AND ${notScheduledSql('?', undefined, 'transactions')}
          GROUP BY payee_key, counterparty_name ORDER BY n DESC, payee_key LIMIT ?`,
       )
-      .bind(userId, PAYEE_SCAN_LIMIT),
+      .bind(userId, today, PAYEE_SCAN_LIMIT),
     db.prepare(`SELECT c.id, c.name FROM categories c WHERE ${VISIBLE_CATEGORY}`).bind(userId),
   ]);
 

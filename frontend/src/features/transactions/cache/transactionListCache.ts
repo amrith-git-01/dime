@@ -5,10 +5,15 @@ import { isOptimisticTransactionId } from "@/features/transactions/optimistic/op
 import { transactionsQueryKeys } from "@/features/transactions/queryKeys";
 import type {
   HomeOverview,
+  ScheduledTransactionsResponse,
   TransactionListPage,
   TransactionRow,
 } from "@/features/transactions/types";
 import { reconcileDaySummaries } from "@/features/transactions/utils/daySummaries";
+import {
+  compareScheduledRows,
+  isScheduledRow,
+} from "@/features/transactions/utils/scheduled";
 import { monthRangeIso } from "@/utils/dates";
 
 export function transactionInCalendarMonth(
@@ -136,6 +141,56 @@ export function removeFromHomeRecentTransactions(
   };
 }
 
+/**
+ * Scheduled rows (dated after today) live in their own cache entry and never in month lists or home recent:
+ * they count nowhere until their day.
+ */
+export function upsertScheduledTransactions(
+  prev: ScheduledTransactionsResponse,
+  row: TransactionRow,
+): ScheduledTransactionsResponse {
+  const items = [...prev.items.filter((item) => item.id !== row.id), row].sort(
+    compareScheduledRows,
+  );
+  return { ...prev, items };
+}
+
+export function removeFromScheduledTransactions(
+  prev: ScheduledTransactionsResponse,
+  transactionId: string,
+): ScheduledTransactionsResponse {
+  return {
+    ...prev,
+    items: prev.items.filter((item) => item.id !== transactionId),
+  };
+}
+
+function putInScheduledCache(
+  queryClient: QueryClient,
+  userId: string,
+  row: TransactionRow,
+): void {
+  const key = transactionsQueryKeys.scheduled(userId);
+  const prev = queryClient.getQueryData<ScheduledTransactionsResponse>(key);
+  if (prev) {
+    queryClient.setQueryData(key, upsertScheduledTransactions(prev, row));
+  } else {
+    void queryClient.invalidateQueries({ queryKey: key, exact: true });
+  }
+}
+
+function takeOutOfScheduledCache(
+  queryClient: QueryClient,
+  userId: string,
+  transactionId: string,
+): void {
+  const key = transactionsQueryKeys.scheduled(userId);
+  const prev = queryClient.getQueryData<ScheduledTransactionsResponse>(key);
+  if (prev?.items.some((item) => item.id === transactionId)) {
+    queryClient.setQueryData(key, removeFromScheduledTransactions(prev, transactionId));
+  }
+}
+
 function forEachMonthPageQuery(
   queryClient: QueryClient,
   userId: string,
@@ -184,6 +239,14 @@ export function findTransactionInListCaches(
   if (fromHome) {
     return fromHome;
   }
+  const fromScheduled = queryClient
+    .getQueryData<ScheduledTransactionsResponse>(
+      transactionsQueryKeys.scheduled(userId),
+    )
+    ?.items.find((tx) => tx.id === transactionId);
+  if (fromScheduled) {
+    return fromScheduled;
+  }
 
   let found: TransactionRow | null = null;
   forEachMonthPageQuery(queryClient, userId, (_queryKey, data) => {
@@ -206,6 +269,12 @@ export function applyTransactionInsertToListCaches(
   input: { userId: string; timezone: string; row: TransactionRow },
 ): void {
   const { userId, timezone, row } = input;
+
+  // A row dated ahead counts nowhere yet: it goes to the scheduled list, not to home recent or a month.
+  if (isScheduledRow(row)) {
+    putInScheduledCache(queryClient, userId, row);
+    return;
+  }
 
   const homeKey = transactionsQueryKeys.home(userId, timezone);
   const prevHome = queryClient.getQueryData<HomeOverview>(homeKey);
@@ -248,6 +317,13 @@ export function applyTransactionUpdateToListCaches(
   input: { userId: string; timezone: string; row: TransactionRow },
 ): void {
   const { userId, timezone, row } = input;
+  const scheduled = isScheduledRow(row);
+  if (scheduled) {
+    putInScheduledCache(queryClient, userId, row);
+  } else {
+    // Dated today or earlier (maybe moved out of the future): it is no longer in the scheduled list.
+    takeOutOfScheduledCache(queryClient, userId, row.id);
+  }
 
   const homeKey = transactionsQueryKeys.home(userId, timezone);
   const prevHome = queryClient.getQueryData<HomeOverview>(homeKey);
@@ -255,7 +331,11 @@ export function applyTransactionUpdateToListCaches(
     const inRecent = prevHome.recent_transactions.some(
       (tx) => tx.id === row.id,
     );
-    if (inRecent) {
+    if (inRecent && scheduled) {
+      queryClient.setQueryData(homeKey, removeFromHomeRecentTransactions(prevHome, row.id));
+      // The row that takes its place is not known: refetch the overview (it is the source of "recent").
+      void queryClient.invalidateQueries({ queryKey: homeKey, exact: true });
+    } else if (inRecent) {
       const recent_transactions = prevHome.recent_transactions
         .map((tx) => (tx.id === row.id ? row : tx))
         .sort(compareTransactionsNewestFirst)
@@ -270,7 +350,7 @@ export function applyTransactionUpdateToListCaches(
     if (typeof year !== "number" || typeof calendarMonth !== "number") {
       return;
     }
-    const inMonth = transactionInCalendarMonth(row, year, calendarMonth);
+    const inMonth = !scheduled && transactionInCalendarMonth(row, year, calendarMonth);
     const hadRow = prevMonth.pages.some((page) =>
       page.items.some((item) => item.id === row.id),
     );
@@ -307,6 +387,8 @@ export function applyTransactionRemoveFromListCaches(
   input: { userId: string; timezone: string; transactionId: string },
 ): void {
   const { userId, timezone, transactionId } = input;
+
+  takeOutOfScheduledCache(queryClient, userId, transactionId);
 
   const homeKey = transactionsQueryKeys.home(userId, timezone);
   const prevHome = queryClient.getQueryData<HomeOverview>(homeKey);
