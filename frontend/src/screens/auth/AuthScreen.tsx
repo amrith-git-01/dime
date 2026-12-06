@@ -80,7 +80,7 @@ export default function AuthScreen() {
               maxFontSizeMultiplier={1.2}
               style={styles.headline}
             >
-              Know where every rupee goes
+              Know where your money goes
             </Text>
             <Text maxFontSizeMultiplier={1.3} style={styles.subhead}>
               Log it in seconds. Watch your month take shape.

@@ -14,6 +14,7 @@ import { fontFamilies } from "@/constants/fonts";
 import { radius } from "@/constants/radius";
 import { createThemedStyles } from "@/theme";
 
+import { ReelChevrons } from "./ReelChevrons";
 import { type ReelSceneProps } from "./ReelParts";
 import { ReelProgress } from "./ReelProgress";
 import { AskAiScene } from "./scenes/AskAiScene";
@@ -30,7 +31,6 @@ import {
   REEL_SCENE_MS,
   REEL_SCENES,
   reelAccessibilityLabel,
-  resolveSwipe,
   type ReelSceneId,
 } from "./reelLogic";
 import { useReelController } from "./useReelController";
@@ -68,8 +68,8 @@ export type FeatureReelProps = {
 
 /**
  * The Welcome screen's looping feature reel: six code-drawn scenes on one card, a caption
- * below it and the segmented progress bar under that. Auto-advances, swipes, pauses on hold,
- * taps to jump.
+ * below it and the segmented progress bar under that, then previous / next buttons. Auto-advances,
+ * pauses on hold, taps a segment or a button to jump.
  */
 export function FeatureReel({
   availableWidth,
@@ -93,7 +93,6 @@ export function FeatureReel({
     goPrev,
     jumpTo,
     setPressHeld,
-    setDragHeld,
   } = useReelController({ paused: paused || !layout.visible });
 
   const caption = REEL_SCENES[index].caption;
@@ -110,29 +109,16 @@ export function FeatureReel({
     }
   }, [index, caption, screenReader]);
 
-  const gesture = useMemo(() => {
-    const pan = Gesture.Pan()
-      .runOnJS(true)
-      .activeOffsetX([-12, 12])
-      .failOffsetY([-14, 14])
-      .onStart(() => setDragHeld(true))
-      .onEnd((event) => {
-        const direction = resolveSwipe(event.translationX, event.velocityX);
-        if (direction === 1) {
-          goNext(true);
-        } else if (direction === -1) {
-          goPrev(true);
-        }
-      })
-      .onFinalize(() => setDragHeld(false));
-    const hold = Gesture.LongPress()
-      .runOnJS(true)
-      .minDuration(220)
-      .maxDistance(40)
-      .onStart(() => setPressHeld(true))
-      .onFinalize(() => setPressHeld(false));
-    return Gesture.Simultaneous(pan, hold);
-  }, [goNext, goPrev, setDragHeld, setPressHeld]);
+  const gesture = useMemo(
+    () =>
+      Gesture.LongPress()
+        .runOnJS(true)
+        .minDuration(220)
+        .maxDistance(40)
+        .onStart(() => setPressHeld(true))
+        .onFinalize(() => setPressHeld(false)),
+    [setPressHeld],
+  );
 
   const onAccessibilityAction = (event: AccessibilityActionEvent) => {
     if (event.nativeEvent.actionName === "increment") {
@@ -215,6 +201,12 @@ export function FeatureReel({
           onSelect={jumpTo}
         />
       </View>
+
+      <ReelChevrons
+        disabled={paused}
+        onPrevious={() => goPrev(true)}
+        onNext={() => goNext(true)}
+      />
     </View>
   );
 }

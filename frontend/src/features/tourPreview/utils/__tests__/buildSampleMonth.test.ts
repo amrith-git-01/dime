@@ -3,13 +3,7 @@ import { format, parseISO } from "date-fns";
 import type { CategoryRow } from "@/features/categories/types";
 import { UNCATEGORIZED_CATEGORY_KEY } from "@/features/transactions/constants/uncategorizedCategoryKey";
 
-import {
-  CATEGORY_SPEND,
-  MONTH_BUDGET,
-  MONTH_RECURRING,
-  MONTH_TOTAL,
-  REEL_PAYEES,
-} from "@/features/onboarding/components/reel/reelStory";
+import { buildReelStory } from "@/features/onboarding/components/reel/reelStory";
 
 import {
   buildSampleMonth,
@@ -361,6 +355,11 @@ describe("buildSampleMonth details", () => {
   });
 });
 
+// The sample month is written in rupees, so it is compared with the reel's rupee story (the reel
+// itself scales that story to the device currency).
+const { CATEGORY_SPEND, MONTH_BUDGET, MONTH_RECURRING, MONTH_TOTAL, REEL_PAYEES } =
+  buildReelStory("INR");
+
 describe("the sample tells the Welcome reel's October", () => {
   const sample = buildSampleMonth({ today: new Date(2026, 9, 15), timezone: TZ });
   const items = sample.monthPages.pages[0].items;
@@ -389,7 +388,13 @@ describe("the sample tells the Welcome reel's October", () => {
   it("has the reel's five payees, with their amounts, as the newest rows", () => {
     const newest = items.filter((tx) => tx.type === "debit").slice(0, 5);
     expect(newest.map((tx) => tx.merchant)).toEqual(["Chai", "Smoor", "Zepto", "Rapido", "Swiggy"]);
-    const reel = [REEL_PAYEES.chai, REEL_PAYEES.smoor, REEL_PAYEES.zepto, REEL_PAYEES.rapido, REEL_PAYEES.swiggy];
+    const reel = [
+      REEL_PAYEES.coffee,
+      REEL_PAYEES.bakery,
+      REEL_PAYEES.groceries,
+      REEL_PAYEES.taxi,
+      REEL_PAYEES.lunch,
+    ];
     expect(newest.map((tx) => rupees(tx.amount))).toEqual(reel.map((payee) => payee.amount));
   });
 });

@@ -9,9 +9,8 @@ import {
   type SeededSystemCategory,
 } from "@/constants/systemCategories";
 import { useTheme } from "@/theme";
-import { formatInrCompact } from "@/utils/currency";
 
-import { type ReelPayee } from "./reelStory";
+import { formatStoryAmount, type ReelPayee } from "./reelStory";
 import { useReelStyles } from "./reelStyles";
 
 export type ReelSceneProps = {
@@ -80,7 +79,7 @@ export const ReelRow = memo(function ReelRow({
         <ReelText style={styles.rowTitle}>{title}</ReelText>
         <ReelText style={styles.rowMeta}>{meta}</ReelText>
       </View>
-      <ReelText style={styles.rowAmount}>{formatInrCompact(amount)}</ReelText>
+      <ReelText style={styles.rowAmount}>{formatStoryAmount(amount)}</ReelText>
     </View>
   );
 });

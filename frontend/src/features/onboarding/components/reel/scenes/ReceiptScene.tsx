@@ -4,7 +4,6 @@ import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { radius, spacing, withAlpha } from "@/constants";
 import { fontFamilies } from "@/constants/fonts";
 import { createThemedStyles } from "@/theme";
-import { formatInrCompact } from "@/utils/currency";
 
 import {
   CategoryTile,
@@ -13,7 +12,7 @@ import {
   type ReelSceneProps,
 } from "../ReelParts";
 import { easeInOut, easeOut, seg } from "../reelMotion";
-import { REEL_PAYEES } from "../reelStory";
+import { formatStoryAmount, REEL_PAYEES } from "../reelStory";
 import { ROW_HEIGHT, SCENE_HEIGHT, SCENE_WIDTH, useReelStyles } from "../reelStyles";
 
 const PAPER_WIDTH = 152;
@@ -129,11 +128,11 @@ export function ReceiptScene({ clock }: ReelSceneProps) {
       <Animated.View style={[local.row, styles.entry, rowStyle]}>
         <CategoryTile category={food} />
         <View style={styles.rowText}>
-          <ReelText style={styles.rowTitle}>{REEL_PAYEES.smoor.title}</ReelText>
+          <ReelText style={styles.rowTitle}>{REEL_PAYEES.bakery.title}</ReelText>
           <ReelText style={styles.rowMeta}>{food.name}</ReelText>
         </View>
         <ReelText style={styles.rowAmount}>
-          {formatInrCompact(REEL_PAYEES.smoor.amount)}
+          {formatStoryAmount(REEL_PAYEES.bakery.amount)}
         </ReelText>
       </Animated.View>
 
@@ -142,7 +141,7 @@ export function ReceiptScene({ clock }: ReelSceneProps) {
           <Animated.View style={[local.bar, local.nameBar, nameBarStyle]} />
           <Animated.View style={[local.chip, nameChipStyle]}>
             <Animated.View style={[local.chipHighlight, highlightStyle]} />
-            <ReelText style={local.chipText}>{REEL_PAYEES.smoor.title}</ReelText>
+            <ReelText style={local.chipText}>{REEL_PAYEES.bakery.title}</ReelText>
           </Animated.View>
         </View>
 
@@ -164,7 +163,7 @@ export function ReceiptScene({ clock }: ReelSceneProps) {
             <Animated.View style={[local.chip, local.totalChip, totalChipStyle]}>
               <Animated.View style={[local.chipHighlight, highlightStyle]} />
               <ReelText style={local.chipText}>
-                {formatInrCompact(REEL_PAYEES.smoor.amount)}
+                {formatStoryAmount(REEL_PAYEES.bakery.amount)}
               </ReelText>
             </Animated.View>
           </View>

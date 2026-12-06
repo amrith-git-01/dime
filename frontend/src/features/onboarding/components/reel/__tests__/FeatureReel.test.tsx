@@ -39,7 +39,7 @@ jest.mock("react-native-gesture-handler", () => {
     { get: () => () => chain },
   );
   return {
-    Gesture: { Pan: () => chain, LongPress: () => chain, Simultaneous: () => chain },
+    Gesture: { LongPress: () => chain },
     GestureDetector: ({ children }: { children: React.ReactNode }) => (
       <View>{children}</View>
     ),
@@ -87,6 +87,30 @@ async function renderReel(
 function unmount(tree: ReelTree) {
   act(() => {
     tree.unmount();
+  });
+}
+
+function chevron(tree: ReelTree, label: "Previous feature" | "Next feature") {
+  const node = tree.root.findAll(
+    (candidate) =>
+      candidate.props.accessibilityRole === "button" &&
+      candidate.props.accessibilityLabel === label &&
+      typeof candidate.props.onPress === "function",
+  )[0];
+  if (!node) {
+    throw new Error(`no "${label}" button`);
+  }
+  return node;
+}
+
+function tap(tree: ReelTree, label: "Previous feature" | "Next feature") {
+  const node = chevron(tree, label);
+  act(() => {
+    (node.props.onPress as () => void)();
+  });
+  // The swap starts with a fade-out; its timer is armed once the state has rendered.
+  act(() => {
+    jest.advanceTimersByTime(400);
   });
 }
 
@@ -166,15 +190,69 @@ describe("FeatureReel", () => {
     unmount(tree);
   });
 
-  it("lays out the card, then the caption, then the progress bar", async () => {
+  it("lays out the card, then the caption, the progress bar and the chevron row", async () => {
     const tree = await renderReel();
     const root = tree.toJSON() as { children: Json[] };
-    expect(root.children).toHaveLength(3);
-    const [card, caption, progress] = root.children;
+    expect(root.children).toHaveLength(4);
+    const [card, caption, progress, chevrons] = root.children;
     expect(JSON.stringify(card)).toContain('"adjustable"');
     expect(caption.props.accessibilityLiveRegion).toBe("polite");
     expect(JSON.stringify(progress)).toContain('"flexDirection":"row"');
     expect(JSON.stringify(progress)).not.toContain('"adjustable"');
+    expect(JSON.stringify(chevrons)).toContain('"flex-end"');
+    unmount(tree);
+  });
+
+  it("has previous and next buttons with 44 dp touch targets", async () => {
+    const tree = await renderReel();
+    for (const label of ["Previous feature", "Next feature"] as const) {
+      const props = chevron(tree, label).props as {
+        hitSlop: number;
+        accessibilityState: { disabled: boolean };
+        style: (state: { pressed: boolean }) => unknown;
+      };
+      const size = StyleSheet.flatten(props.style({ pressed: false }) as never) as {
+        width: number;
+        height: number;
+      };
+      expect(size.width + props.hitSlop * 2).toBeGreaterThanOrEqual(44);
+      expect(size.height + props.hitSlop * 2).toBeGreaterThanOrEqual(44);
+      expect(props.accessibilityState.disabled).toBe(false);
+    }
+    unmount(tree);
+  });
+
+  it("the buttons step one scene and wrap around in both directions", async () => {
+    const tree = await renderReel();
+
+    tap(tree, "Next feature");
+    expect(reelNode(tree)?.props.accessibilityLabel).toBe(
+      "Feature preview, Snap the receipt, 2 of 6",
+    );
+
+    tap(tree, "Previous feature");
+    tap(tree, "Previous feature");
+    expect(reelNode(tree)?.props.accessibilityLabel).toBe(
+      "Feature preview, Ask anything, 6 of 6",
+    );
+
+    tap(tree, "Next feature");
+    expect(reelNode(tree)?.props.accessibilityLabel).toBe(
+      "Feature preview, Just say it, 1 of 6",
+    );
+    unmount(tree);
+  });
+
+  it("the buttons are disabled while the reel is frozen (Google sign-in)", async () => {
+    const tree = await renderReel({ paused: true });
+    for (const label of ["Previous feature", "Next feature"] as const) {
+      const props = chevron(tree, label).props as {
+        disabled: boolean;
+        accessibilityState: { disabled: boolean };
+      };
+      expect(props.disabled).toBe(true);
+      expect(props.accessibilityState.disabled).toBe(true);
+    }
     unmount(tree);
   });
 

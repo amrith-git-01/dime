@@ -242,7 +242,7 @@ describe("useReelController", () => {
   it("a hold still pressed when the fade ends keeps the new scene at its start until released", async () => {
     const reel = await mount();
     act(() => {
-      controller.setDragHeld(true);
+      controller.setPressHeld(true);
     });
     act(() => {
       controller.goNext(true);
@@ -254,7 +254,7 @@ describe("useReelController", () => {
     play(500);
     expect(controller.clock.value).toBe(0);
     act(() => {
-      controller.setDragHeld(false);
+      controller.setPressHeld(false);
     });
     expect(controller.running.value).toBe(1);
     play(300);

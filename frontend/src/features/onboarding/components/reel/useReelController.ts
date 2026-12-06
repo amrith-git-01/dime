@@ -52,7 +52,6 @@ export function useReelController({ paused }: { paused: boolean }) {
 
   const [state, dispatch] = useReducer(reelReducer, INITIAL_REEL_STATE);
   const [pressHeld, setPressHeld] = useState(false);
-  const [dragHeld, setDragHeld] = useState(false);
 
   /** ms since the playing scene started; every scene derives its frame from it. */
   const clock = useSharedValue(0);
@@ -69,7 +68,7 @@ export function useReelController({ paused }: { paused: boolean }) {
     appActive,
     screenFocused,
     externalPause: paused,
-    held: pressHeld || dragHeld,
+    held: pressHeld,
     reduceMotion,
     screenReader,
   };
@@ -205,6 +204,5 @@ export function useReelController({ paused }: { paused: boolean }) {
     jumpTo,
     onSceneEnd,
     setPressHeld,
-    setDragHeld,
   };
 }

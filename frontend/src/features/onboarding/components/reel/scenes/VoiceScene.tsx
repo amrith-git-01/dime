@@ -4,7 +4,6 @@ import Animated, { useAnimatedStyle } from "react-native-reanimated";
 
 import { radius, spacing } from "@/constants";
 import { createThemedStyles, useTheme } from "@/theme";
-import { formatInrCompact } from "@/utils/currency";
 
 import {
   CategoryTile,
@@ -14,11 +13,11 @@ import {
   type ReelSceneProps,
 } from "../ReelParts";
 import { easeInOut, easeOut, easeOutBack, seg } from "../reelMotion";
-import { REEL_PAYEES } from "../reelStory";
+import { formatStoryAmount, REEL_PAYEES, VOICE_TRANSCRIPT } from "../reelStory";
 import { HEADER_HEIGHT, useReelStyles } from "../reelStyles";
 import { useClockValue } from "../useClockValue";
 
-const TRANSCRIPT = "250 for lunch at Swiggy";
+const TRANSCRIPT = VOICE_TRANSCRIPT;
 const BAR_COUNT = 15;
 const BAR_HEIGHT = 36;
 const MIC_SIZE = 48;
@@ -90,7 +89,7 @@ function WaveBar({
   return <Animated.View style={[local.bar, style]} />;
 }
 
-/** Scene 1: a mic pulses, "250 for lunch at Swiggy" writes itself, then it becomes a row. */
+/** Scene 1: a mic pulses, the spoken amount "for lunch" writes itself, then it becomes a row. */
 export function VoiceScene({ clock, initialMs }: ReelSceneProps) {
   const styles = useReelStyles();
   const local = useStyles();
@@ -141,15 +140,15 @@ export function VoiceScene({ clock, initialMs }: ReelSceneProps) {
           <Animated.View style={[styles.entryLayer, rowStyle]}>
             <CategoryTile category={food} />
             <View style={styles.rowText}>
-              <ReelText style={styles.rowTitle}>{REEL_PAYEES.swiggy.title}</ReelText>
+              <ReelText style={styles.rowTitle}>{REEL_PAYEES.lunch.title}</ReelText>
               <ReelText style={styles.rowMeta}>{food.name}</ReelText>
             </View>
-            <ReelText style={styles.rowAmount}>{formatInrCompact(REEL_PAYEES.swiggy.amount)}</ReelText>
+            <ReelText style={styles.rowAmount}>{formatStoryAmount(REEL_PAYEES.lunch.amount)}</ReelText>
           </Animated.View>
         </View>
 
-        <ReelPayeeRow payee={REEL_PAYEES.rapido} />
-        <ReelPayeeRow payee={REEL_PAYEES.zepto} />
+        <ReelPayeeRow payee={REEL_PAYEES.taxi} />
+        <ReelPayeeRow payee={REEL_PAYEES.groceries} />
       </View>
     </View>
   );
