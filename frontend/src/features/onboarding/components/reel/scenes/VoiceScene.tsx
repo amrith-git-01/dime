@@ -15,7 +15,7 @@ import {
 import { easeInOut, easeOut, easeOutBack, seg } from "../reelMotion";
 import { formatStoryAmount, REEL_PAYEES, VOICE_TRANSCRIPT } from "../reelStory";
 import { HEADER_HEIGHT, useReelStyles } from "../reelStyles";
-import { useClockValue } from "../useClockValue";
+import { useClockValue } from "@/hooks/useClockValue";
 
 const TRANSCRIPT = VOICE_TRANSCRIPT;
 const BAR_COUNT = 15;

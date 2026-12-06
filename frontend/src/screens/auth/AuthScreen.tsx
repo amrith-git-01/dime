@@ -1,14 +1,22 @@
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useState } from "react";
-import { Image, Text, View, type LayoutChangeEvent } from "react-native";
+import {
+  Image,
+  ScrollView,
+  Text,
+  View,
+  type LayoutChangeEvent,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useSplashReveal } from "@/components/app/SplashRevealContext";
 import { StackScreenShell } from "@/components/layout/StackScreenShell";
-import { Button } from "@/components/ui";
+import { Button, FormError } from "@/components/ui";
 import { radius, spacing } from "@/constants";
 import { fontFamilies } from "@/constants/fonts";
 import { SPLASH_WORDMARK_ASPECT } from "@/constants/splash";
 import { FeatureReel } from "@/features/onboarding/components";
+import { getLegalLinks, openLegalPage } from "@/lib/legal";
 
 import { useAuthScreenModel } from "./useAuthScreenModel";
 import { createThemedStyles, useTheme } from "@/theme";
@@ -28,6 +36,10 @@ export default function AuthScreen() {
   const styles = useStyles();
   const model = useAuthScreenModel();
   const insets = useSafeAreaInsets();
+  // The reel waits for the splash to lift, so people join it at its first scene and nothing is
+  // animated behind the cover.
+  const { splashRevealed } = useSplashReveal();
+  const legal = getLegalLinks();
   const [reelRegion, setReelRegion] = useState({ width: 0, height: 0 });
 
   const onReelLayout = (event: LayoutChangeEvent) => {
@@ -59,38 +71,41 @@ export default function AuthScreen() {
               frameless
               availableWidth={reelRegion.width}
               availableHeight={reelRegion.height - REEL_REGION_TOP_GAP}
-              paused={model.busy}
+              paused={model.busy || !splashRevealed}
             />
           </View>
         </View>
 
-        <View
-          style={[
+        {/* Shrinks only when the text is so large that it no longer fits: then it scrolls. */}
+        <ScrollView
+          style={styles.bottomScroll}
+          contentContainerStyle={[
             styles.bottom,
             {
               paddingBottom:
                 Math.max(insets.bottom, spacing.lg) + BOTTOM_BREATHING_ROOM,
             },
           ]}
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
           <View>
             <Text
               accessibilityRole="header"
               textBreakStrategy="balanced"
-              maxFontSizeMultiplier={1.2}
+              maxFontSizeMultiplier={1.5}
               style={styles.headline}
             >
               Know where your money goes
             </Text>
-            <Text maxFontSizeMultiplier={1.3} style={styles.subhead}>
+            <Text style={styles.subhead}>
               Log it in seconds. Watch your month take shape.
             </Text>
           </View>
 
           <View style={styles.actions}>
-            {model.googleError ? (
-              <Text style={styles.errorText}>{model.googleError}</Text>
-            ) : null}
+            <FormError message={model.googleError} style={styles.errorText} />
 
             <Button
               title="Continue with Google"
@@ -107,8 +122,30 @@ export default function AuthScreen() {
               }
               onPress={() => model.submitGoogle()}
             />
+
+            {legal ? (
+              <Text style={styles.terms}>
+                {"By continuing you agree to the "}
+                <Text
+                  accessibilityRole="link"
+                  style={styles.termsLink}
+                  onPress={() => void openLegalPage(legal.termsUrl)}
+                >
+                  Terms
+                </Text>
+                {" and confirm you've read the "}
+                <Text
+                  accessibilityRole="link"
+                  style={styles.termsLink}
+                  onPress={() => void openLegalPage(legal.privacyUrl)}
+                >
+                  Privacy Policy
+                </Text>
+                {". You must be 18 or older."}
+              </Text>
+            ) : null}
           </View>
-        </View>
+        </ScrollView>
       </View>
     </StackScreenShell>
   );
@@ -144,6 +181,11 @@ const useStyles = createThemedStyles(({ colors }) => ({
     justifyContent: "center",
     paddingTop: REEL_REGION_TOP_GAP,
   },
+  bottomScroll: {
+    // Content height while it fits (the panel above takes the rest), scrolls once it cannot.
+    flexGrow: 0,
+    flexShrink: 1,
+  },
   bottom: {
     gap: spacing.xl,
     paddingHorizontal: spacing.xl,
@@ -170,7 +212,19 @@ const useStyles = createThemedStyles(({ colors }) => ({
     fontFamily: fontFamilies.regular,
     fontSize: 14,
     lineHeight: 20,
-    color: colors.danger,
+    marginTop: 0,
     textAlign: "center",
+  },
+  terms: {
+    fontFamily: fontFamilies.regular,
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.inkSoft,
+    textAlign: "center",
+  },
+  termsLink: {
+    fontFamily: fontFamilies.medium,
+    color: colors.accentText,
+    textDecorationLine: "underline",
   },
 }));

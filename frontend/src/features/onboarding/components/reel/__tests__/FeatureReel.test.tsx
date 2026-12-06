@@ -1,4 +1,4 @@
-import { StyleSheet } from "react-native";
+import { AccessibilityInfo, StyleSheet } from "react-native";
 
 import { ThemeProvider } from "@/theme/ThemeProvider";
 
@@ -90,7 +90,13 @@ function unmount(tree: ReelTree) {
   });
 }
 
-function chevron(tree: ReelTree, label: "Previous feature" | "Next feature") {
+type ControlLabel =
+  | "Previous feature"
+  | "Next feature"
+  | "Pause features"
+  | "Play features";
+
+function chevron(tree: ReelTree, label: ControlLabel) {
   const node = tree.root.findAll(
     (candidate) =>
       candidate.props.accessibilityRole === "button" &&
@@ -103,7 +109,7 @@ function chevron(tree: ReelTree, label: "Previous feature" | "Next feature") {
   return node;
 }
 
-function tap(tree: ReelTree, label: "Previous feature" | "Next feature") {
+function tap(tree: ReelTree, label: ControlLabel) {
   const node = chevron(tree, label);
   act(() => {
     (node.props.onPress as () => void)();
@@ -271,5 +277,77 @@ describe("FeatureReel", () => {
     expect(plainStyle.borderWidth).toBeUndefined();
     expect(plainStyle.backgroundColor).toBeDefined();
     unmount(plain);
+  });
+
+  describe("Pause / Play button", () => {
+    it("is a labelled 44 dp button at the start of the control row, showing Pause while it plays", async () => {
+      const tree = await renderReel();
+      const props = chevron(tree, "Pause features").props as {
+        hitSlop: number;
+        accessibilityState: { disabled: boolean };
+        style: (state: { pressed: boolean }) => unknown;
+      };
+      const size = StyleSheet.flatten(props.style({ pressed: false }) as never) as {
+        width: number;
+        height: number;
+        marginRight?: string;
+      };
+      expect(size.width + props.hitSlop * 2).toBeGreaterThanOrEqual(44);
+      expect(size.height + props.hitSlop * 2).toBeGreaterThanOrEqual(44);
+      expect(size.marginRight).toBe("auto");
+      expect(props.accessibilityState.disabled).toBe(false);
+      unmount(tree);
+    });
+
+    it("toggles between Pause and Play and reflects the state in its label", async () => {
+      const tree = await renderReel();
+      tap(tree, "Pause features");
+      expect(() => chevron(tree, "Pause features")).toThrow();
+      expect(chevron(tree, "Play features")).toBeTruthy();
+      tap(tree, "Play features");
+      expect(chevron(tree, "Pause features")).toBeTruthy();
+      unmount(tree);
+    });
+
+    it("leaves the previous / next buttons working while paused", async () => {
+      const tree = await renderReel();
+      tap(tree, "Pause features");
+      tap(tree, "Next feature");
+      expect(reelNode(tree)?.props.accessibilityLabel).toBe(
+        "Feature preview, Snap the receipt, 2 of 6",
+      );
+      expect(chevron(tree, "Play features")).toBeTruthy();
+      unmount(tree);
+    });
+
+    it("is disabled with the rest while the reel is frozen from outside", async () => {
+      const tree = await renderReel({ paused: true });
+      const props = chevron(tree, "Pause features").props as { disabled: boolean };
+      expect(props.disabled).toBe(true);
+      unmount(tree);
+    });
+
+    it("starts as Play, and cannot be pressed, under Reduce Motion", async () => {
+      jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
+      const tree = await renderReel();
+      const props = chevron(tree, "Play features").props as {
+        disabled: boolean;
+        accessibilityHint?: string;
+      };
+      expect(props.disabled).toBe(true);
+      expect(props.accessibilityHint).toContain("Reduce Motion");
+      unmount(tree);
+      jest.restoreAllMocks();
+    });
+  });
+
+  it("lets the caption wrap instead of cutting it off and follow the font scale up to 1.5x", async () => {
+    const tree = await renderReel();
+    const caption = tree.root.findAll(
+      (node) => node.props.accessibilityLiveRegion === "polite",
+    )[0];
+    expect(caption?.props.numberOfLines).toBe(2);
+    expect(caption?.props.maxFontSizeMultiplier).toBe(1.5);
+    unmount(tree);
   });
 });

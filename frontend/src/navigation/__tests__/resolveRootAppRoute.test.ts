@@ -2,6 +2,7 @@ import {
   resolveRootAppRoute,
   type MeRequestState,
   type ProfileKnowledge,
+  type SignInKnowledge,
 } from "../resolveRootAppRoute";
 
 function route(
@@ -9,6 +10,7 @@ function route(
     signedIn: boolean;
     profile: ProfileKnowledge;
     me: MeRequestState;
+    signIn: SignInKnowledge;
   }>,
 ) {
   return resolveRootAppRoute({
@@ -77,6 +79,42 @@ describe("resolveRootAppRoute", () => {
         for (const me of ["pending", "success", "failed"] as const) {
           expect(route({ profile, me })).not.toBe("auth");
         }
+      }
+    });
+  });
+
+  describe("right after a sign-in (the server's onboarded flag)", () => {
+    it("goes straight to setup for a user the server says is not onboarded, even when /me failed or is pending", () => {
+      for (const me of ["pending", "failed"] as const) {
+        expect(route({ profile: "unknown", me, signIn: "not-onboarded" })).toBe("setup");
+      }
+    });
+
+    it("still opens the tabs for a user with a username, whatever the flag says", () => {
+      expect(route({ profile: "has-username", me: "success", signIn: "not-onboarded" })).toBe("main");
+    });
+
+    it("opens the main tabs for an onboarded user whose /me failed", () => {
+      expect(route({ profile: "unknown", me: "failed", signIn: "onboarded" })).toBe("main");
+    });
+
+    it("waits for /me while it is pending", () => {
+      expect(route({ profile: "unknown", me: "pending", signIn: "onboarded" })).toBe("bootstrapping");
+      expect(route({ profile: "unknown", me: "pending", signIn: "unknown" })).toBe("bootstrapping");
+    });
+
+    it("shows the retry screen when there is no flag and /me failed", () => {
+      expect(route({ profile: "unknown", me: "failed", signIn: "unknown" })).toBe("retry");
+    });
+
+    it("lets a known profile win over a missing flag", () => {
+      expect(route({ profile: "no-username", me: "failed", signIn: "unknown" })).toBe("setup");
+      expect(route({ profile: "has-username", me: "failed", signIn: "unknown" })).toBe("main");
+    });
+
+    it("never signs a signed-in user out", () => {
+      for (const signIn of ["none", "onboarded", "not-onboarded", "unknown"] as const) {
+        expect(route({ profile: "unknown", me: "failed", signIn })).not.toBe("auth");
       }
     });
   });

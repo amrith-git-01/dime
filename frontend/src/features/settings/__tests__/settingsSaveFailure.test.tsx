@@ -56,6 +56,9 @@ function setup(initial: Partial<UserSettings> = {}) {
   const queryClient = createTestQueryClient();
   queryClient.setQueryData<UserSettings>(key, {
     ...DEFAULT_USER_SETTINGS,
+    // Digests default off for new users; these tests toggle them off from on.
+    weeklyEmailEnabled: true,
+    monthlyEmailEnabled: true,
     cardLayouts: { home: ["home.recent"] },
     ...initial,
   });

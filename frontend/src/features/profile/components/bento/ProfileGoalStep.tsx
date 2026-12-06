@@ -6,7 +6,7 @@ import {
   BENTO_FORM_SECTION_PADDING,
 } from "@/components/bento";
 import { TwoToneCard } from "@/components/shared";
-import { Button, SegmentChip, TextField } from "@/components/ui";
+import { Button, FormError, SegmentChip, TextField } from "@/components/ui";
 import { spacing } from "@/constants";
 import { fontFamilies } from "@/constants/fonts";
 import { GOAL_OPTIONS } from "@/features/onboarding/utils/goalInput";
@@ -58,6 +58,7 @@ export const ProfileGoalStep = memo(function ProfileGoalStep({
                 key={option.goal}
                 label={option.label}
                 selected={goal === option.goal}
+                disabled={disabled}
                 onPress={() => onGoalChange(option.goal)}
               />
             ))}
@@ -73,7 +74,7 @@ export const ProfileGoalStep = memo(function ProfileGoalStep({
               showClear
             />
           ) : null}
-          {fieldError ? <Text style={styles.error}>{fieldError}</Text> : null}
+          <FormError message={fieldError} style={styles.error} />
           <View style={styles.actionsRow}>
             <View style={styles.actionButtonWrap}>
               <Button
@@ -119,7 +120,7 @@ const useStyles = createThemedStyles(({ colors }) => ({
     fontFamily: fontFamilies.regular,
     fontSize: 13,
     lineHeight: 18,
-    color: colors.inkFaint,
+    color: colors.inkSoft,
   },
   bodyInner: {
     padding: BENTO_FORM_SECTION_PADDING,
@@ -129,10 +130,9 @@ const useStyles = createThemedStyles(({ colors }) => ({
     gap: spacing.sm,
   },
   error: {
-    fontFamily: fontFamilies.regular,
     fontSize: 13,
     lineHeight: 18,
-    color: colors.danger,
+    marginTop: 0,
   },
   actionsRow: {
     flexDirection: "row",

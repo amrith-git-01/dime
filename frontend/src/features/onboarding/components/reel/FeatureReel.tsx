@@ -3,6 +3,7 @@ import {
   AccessibilityInfo,
   Platform,
   StyleSheet,
+  useWindowDimensions,
   View,
   type AccessibilityActionEvent,
 } from "react-native";
@@ -25,6 +26,7 @@ import { ReceiptScene } from "./scenes/ReceiptScene";
 import { VoiceScene } from "./scenes/VoiceScene";
 import {
   computeReelLayout,
+  REEL_CAPTION_MAX_FONT_SCALE,
   REEL_CARD_HEIGHT,
   REEL_CARD_WIDTH,
   REEL_SCENE_COUNT,
@@ -68,8 +70,9 @@ export type FeatureReelProps = {
 
 /**
  * The Welcome screen's looping feature reel: six code-drawn scenes on one card, a caption
- * below it and the segmented progress bar under that, then previous / next buttons. Auto-advances,
- * pauses on hold, taps a segment or a button to jump.
+ * below it and the segmented progress bar under that, then Pause / Play and previous / next
+ * buttons. Auto-advances until Pause is pressed (it starts paused under Reduce Motion), pauses on
+ * hold, taps a segment or a button to jump.
  */
 export function FeatureReel({
   availableWidth,
@@ -78,7 +81,9 @@ export function FeatureReel({
   frameless = false,
 }: FeatureReelProps) {
   const styles = useStyles();
-  const layout = computeReelLayout(availableWidth, availableHeight);
+  // The caption and the controls follow the font scale, so the card is fitted into what is left.
+  const { fontScale } = useWindowDimensions();
+  const layout = computeReelLayout(availableWidth, availableHeight, fontScale);
   const {
     index,
     phase,
@@ -88,10 +93,12 @@ export function FeatureReel({
     fade,
     shift,
     reduceMotion,
+    userPaused,
     screenReader,
     goNext,
     goPrev,
     jumpTo,
+    togglePause,
     setPressHeld,
   } = useReelController({ paused: paused || !layout.visible });
 
@@ -172,7 +179,7 @@ export function FeatureReel({
               <Scene
                 key={index}
                 clock={clock}
-                initialMs={reduceMotion ? REEL_SCENE_MS : 0}
+                initialMs={reduceMotion || userPaused ? REEL_SCENE_MS : 0}
               />
             </Animated.View>
           </View>
@@ -181,8 +188,8 @@ export function FeatureReel({
 
       <Animated.Text
         accessibilityLiveRegion="polite"
-        maxFontSizeMultiplier={1.2}
-        numberOfLines={1}
+        maxFontSizeMultiplier={REEL_CAPTION_MAX_FONT_SCALE}
+        numberOfLines={2}
         style={[styles.caption, captionStyle]}
       >
         {caption}
@@ -204,6 +211,9 @@ export function FeatureReel({
 
       <ReelChevrons
         disabled={paused}
+        playing={!userPaused}
+        playUnavailable={reduceMotion}
+        onTogglePlay={togglePause}
         onPrevious={() => goPrev(true)}
         onNext={() => goNext(true)}
       />

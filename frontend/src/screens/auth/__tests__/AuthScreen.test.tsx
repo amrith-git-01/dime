@@ -27,8 +27,27 @@ jest.mock("@/components/layout/StackScreenShell", () => ({
 }));
 jest.mock("@/components/ui", () => {
   const { Text } = jest.requireActual("react-native");
-  return { Button: ({ title }: { title: string }) => <Text>{title}</Text> };
+  return {
+    Button: ({ title }: { title: string }) => <Text>{title}</Text>,
+    FormError: ({ message }: { message: string | null }) =>
+      message ? <Text>{message}</Text> : null,
+  };
 });
+let mockSplashRevealed = true;
+jest.mock("@/components/app/SplashRevealContext", () => ({
+  useSplashReveal: () => ({ splashRevealed: mockSplashRevealed }),
+}));
+const mockOpenLegalPage = jest.fn();
+let mockLegal: {
+  termsUrl: string;
+  privacyUrl: string;
+  termsVersion: string;
+  privacyVersion: string;
+} | null = null;
+jest.mock("@/lib/legal", () => ({
+  getLegalLinks: () => mockLegal,
+  openLegalPage: (url: string) => mockOpenLegalPage(url),
+}));
 jest.mock("@expo/vector-icons/MaterialCommunityIcons", () => () => null);
 jest.mock("../useAuthScreenModel", () => ({
   useAuthScreenModel: () => mockModel,
@@ -85,6 +104,9 @@ function texts(tree: Tree): string[] {
 describe("AuthScreen", () => {
   beforeEach(() => {
     mockReel.mockClear();
+    mockOpenLegalPage.mockClear();
+    mockSplashRevealed = true;
+    mockLegal = null;
     mockModel = { ...mockModel, busy: false, googleError: null };
   });
 
@@ -136,6 +158,61 @@ describe("AuthScreen", () => {
       availableHeight: 384,
       paused: true,
     });
+    unmount(tree);
+  });
+
+  it("keeps the reel paused until the splash has lifted", () => {
+    mockSplashRevealed = false;
+    const tree = render();
+    expect(mockReel.mock.calls[mockReel.mock.calls.length - 1][0]).toMatchObject({ paused: true });
+    unmount(tree);
+
+    mockSplashRevealed = true;
+    const revealed = render();
+    expect(mockReel.mock.calls[mockReel.mock.calls.length - 1][0]).toMatchObject({ paused: false });
+    unmount(revealed);
+  });
+
+  it("shows no terms line until both legal URLs are configured", () => {
+    const tree = render();
+    expect(texts(tree).join(" ")).not.toContain("By continuing");
+    unmount(tree);
+  });
+
+  it("shows the terms line with links that open the Terms and the Privacy Policy", () => {
+    mockLegal = {
+      termsUrl: "https://example.com/terms",
+      privacyUrl: "https://example.com/privacy",
+      termsVersion: "v1",
+      privacyVersion: "v1",
+    };
+    const tree = render();
+    const links = tree.root.findAll((node) => typeof node.type === "string" && node.props.accessibilityRole === "link");
+    expect(links.map((l) => l.props.children)).toEqual(["Terms", "Privacy Policy"]);
+    (links[0]?.props.onPress as () => void)();
+    (links[1]?.props.onPress as () => void)();
+    expect(mockOpenLegalPage).toHaveBeenNthCalledWith(1, "https://example.com/terms");
+    expect(mockOpenLegalPage).toHaveBeenNthCalledWith(2, "https://example.com/privacy");
+    const line = tree.root.findAll(
+      (node) => node.type === "Text" && Array.isArray(node.props.children),
+    );
+    const flat = line
+      .flatMap((n) => n.props.children as unknown[])
+      .filter((c): c is string => typeof c === "string")
+      .join("");
+    expect(flat).toContain("By continuing you agree to the ");
+    expect(flat).toContain("You must be 18 or older.");
+    unmount(tree);
+  });
+
+  it("lets the subhead follow the system font size and keeps the headline under 1.5x", () => {
+    const tree = render();
+    const headline = tree.root.findAll((n) => n.props.accessibilityRole === "header")[0];
+    expect(headline?.props.maxFontSizeMultiplier).toBe(1.5);
+    const subhead = tree.root.findAll(
+      (n) => n.type === "Text" && n.props.children === "Log it in seconds. Watch your month take shape.",
+    )[0];
+    expect(subhead?.props.maxFontSizeMultiplier).toBeUndefined();
     unmount(tree);
   });
 });

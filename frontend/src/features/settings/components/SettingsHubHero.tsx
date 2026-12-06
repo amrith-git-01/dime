@@ -1,8 +1,8 @@
-import { Image } from "expo-image";
 import { ChevronRight } from "lucide-react-native";
 import { memo } from "react";
 import { Pressable, Text, View } from "react-native";
 
+import { AvatarImage } from "@/components/profile/AvatarImage";
 import { radius, spacing } from "@/constants";
 import { fontFamilies } from "@/constants/fonts";
 import { triggerHaptic } from "@/lib/haptics/nativeHaptics";
@@ -13,7 +13,8 @@ import { createThemedStyles, useTheme } from "@/theme";
 export type SettingsHubHeroProps = {
   displayName: string;
   email: string | null;
-  avatarUrl: string;
+  /** The stored picture, or null (the initials of `displayName` show instead). */
+  avatarUrl: string | null;
   onPress: () => void;
 };
 
@@ -36,9 +37,10 @@ export const SettingsHubHero = memo(function SettingsHubHero({
       android_ripple={{ color: "transparent" }}
       style={styles.row}
     >
-      <Image
-        source={{ uri: avatarUrl }}
-        style={styles.avatar}
+      <AvatarImage
+        uri={avatarUrl}
+        name={displayName}
+        size={SETTINGS_HERO_AVATAR_SIZE}
         accessibilityLabel="Profile photo"
       />
 
@@ -67,11 +69,6 @@ const useStyles = createThemedStyles(({ colors }) => ({
     paddingHorizontal: spacing.sm,
     minHeight: 56,
     borderRadius: radius.sm,
-  },
-  avatar: {
-    width: SETTINGS_HERO_AVATAR_SIZE,
-    height: SETTINGS_HERO_AVATAR_SIZE,
-    borderRadius: SETTINGS_HERO_AVATAR_SIZE / 2,
   },
   textCol: {
     flex: 1,

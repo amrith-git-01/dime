@@ -55,7 +55,7 @@ export const SegmentChip = memo(function SegmentChip({
       ]}
     >
       <Text
-        numberOfLines={1}
+        numberOfLines={2}
         style={[
           styles.chipText,
           onDark && styles.chipTextOnDark,
@@ -80,6 +80,7 @@ const useStyles = createThemedStyles(({ colors }) => ({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
   },
   chipSelected: {
     backgroundColor: colors.surfaces.primaryTint10,
@@ -96,6 +97,7 @@ const useStyles = createThemedStyles(({ colors }) => ({
     fontSize: 15,
     lineHeight: 20,
     color: colors.inkSoft,
+    textAlign: "center",
   },
   chipTextOn: {
     color: colors.ink,

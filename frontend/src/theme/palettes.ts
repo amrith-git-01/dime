@@ -213,7 +213,7 @@ export const lightColors: ThemeColors = deepFreeze({
   onSuccess: "#FFFFFF",
   onMedia: "#FFFFFF",
   accentDisabled: "rgba(43, 63, 224, 0.6)",
-  dangerDisabled: "rgba(214, 57, 74, 0.6)",
+  dangerDisabled: "rgba(199, 47, 63, 0.6)",
   accentTint,
   accentHeat1,
   accentHeat2,

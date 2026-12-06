@@ -28,12 +28,31 @@ export const REEL_CARD_HEIGHT = 264;
 /** The round previous / next buttons under the progress bar (visual size; the touch target adds hitSlop). */
 export const REEL_CHEVRON_SIZE = 32;
 export const REEL_CHEVRON_GAP = 8;
+/** The caption's line height (dp) at 1x font scale, and the most the caption's text may be scaled. */
+export const REEL_CAPTION_LINE_HEIGHT = 24;
+export const REEL_CAPTION_MAX_FONT_SCALE = 1.5;
+
 /**
- * Height around the card: gap (16) + one caption line + gap (10) + segments (16) below it, then the
- * chevron row (gap 8 + 32). The caption allows 1.2x font scaling, so its 24 dp line is reserved as 29.
+ * Height around the card: gap (16) + the caption + gap (10) + segments (16) below it, then the
+ * control row (gap 8 + 32). The caption follows the user's font scale up to 1.5x and may wrap to
+ * two lines once the scale is large, so that room is reserved from `fontScale`; the card gives up
+ * height (or the reel hides) instead of the caption being cut off.
  */
-export const REEL_CHROME_HEIGHT =
-  16 + 29 + 10 + 16 + REEL_CHEVRON_GAP + REEL_CHEVRON_SIZE;
+export function reelChromeHeight(fontScale: number = 1.2): number {
+  const scale = Math.min(Math.max(fontScale, 1), REEL_CAPTION_MAX_FONT_SCALE);
+  const captionLines = fontScale > 1.3 ? 2 : 1;
+  return (
+    16 +
+    Math.ceil(REEL_CAPTION_LINE_HEIGHT * scale * captionLines) +
+    10 +
+    16 +
+    REEL_CHEVRON_GAP +
+    REEL_CHEVRON_SIZE
+  );
+}
+
+/** The chrome at a 1.2x font scale (the old fixed value). */
+export const REEL_CHROME_HEIGHT = reelChromeHeight(1.2);
 export const REEL_MIN_SCALE = 0.55;
 /**
  * Below this much room for the card the reel is dropped rather than squeezed unreadable. It is the
@@ -149,8 +168,9 @@ export type ReelLayout = {
 export function computeReelLayout(
   availableWidth: number,
   availableHeight: number,
+  fontScale: number = 1.2,
 ): ReelLayout {
-  const cardRoom = availableHeight - REEL_CHROME_HEIGHT;
+  const cardRoom = availableHeight - reelChromeHeight(fontScale);
   if (cardRoom < REEL_MIN_CARD_HEIGHT || availableWidth <= 0) {
     return { visible: false, scale: 0, width: 0, height: 0 };
   }

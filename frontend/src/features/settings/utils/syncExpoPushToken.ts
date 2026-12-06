@@ -60,10 +60,42 @@ async function getExpoPushToken(projectId: string): Promise<string> {
   return token;
 }
 
+/**
+ * This device's Expo push token, for the server to forget at sign-out. Undefined when it is not
+ * known (not Android, no project id, push not configured, notifications never allowed) or does not
+ * arrive within `timeoutMs`; sign-out must never wait on it for long.
+ */
+export async function readExpoPushTokenForSignOut(
+  timeoutMs: number,
+): Promise<string | undefined> {
+  if (Platform.OS !== "android") {
+    return undefined;
+  }
+  const projectId = getExpoProjectId();
+  if (!projectId) {
+    return undefined;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      getExpoPushToken(projectId),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    if (isPushNotConfiguredError(error)) {
+      warnPushUnavailableOnce();
+    } else {
+      reportError(error, "syncExpoPushToken could not read token for sign-out");
+    }
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export type SyncExpoPushTokenOptions = {
-  /** Sign-out clean-up: credentials captured before the session was cleared. */
-  authorization?: string;
-  timeoutMs?: number;
   /**
    * Enabling only. True (the default) shows the system permission dialog when needed; false
    * registers the token only if notifications are already allowed and otherwise throws
@@ -99,7 +131,7 @@ export async function syncExpoPushTokenForUser(
       }
     }
 
-    await deletePushToken(token, options);
+    await deletePushToken(token);
     return;
   }
 

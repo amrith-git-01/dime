@@ -97,8 +97,9 @@ const useStyles = createThemedStyles(({ colors }) => ({
     width: CHECKLIST_CHECK_SIZE,
     height: CHECKLIST_CHECK_SIZE,
     borderRadius: CHECKLIST_CHECK_SIZE / 2,
-    borderWidth: 1.5,
-    borderColor: colors.inkFaint,
+    // A UI component boundary needs 3:1 against its background (WCAG 1.4.11): inkFaint is 2.4:1.
+    borderWidth: 2,
+    borderColor: colors.inkSoft,
   },
   filled: {
     width: CHECKLIST_CHECK_SIZE,

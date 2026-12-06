@@ -1,11 +1,17 @@
 import { getDimeApiBaseUrl } from "@/lib/api/baseUrl";
+import { reportError } from "@/lib/reportError";
 
 import {
   clearStoredAuthSession,
   readStoredAuthSession,
   writeStoredAuthSession,
 } from "./authStorage";
-import type { AuthSession } from "./types";
+import {
+  parseAuthSession,
+  parseSignInResponse,
+  type AuthSession,
+  type SignInResponse,
+} from "./types";
 
 /** Refresh when the access token has less than this left. */
 const REFRESH_BUFFER_MS = 60_000;
@@ -19,10 +25,29 @@ export class AuthNetworkError extends Error {
   override name = "AuthNetworkError";
 }
 
+/**
+ * The server answered 200 but the body is not a session the app can use (a contract break or a
+ * proxy error page). Treated like an unreachable server (the stored session is kept, the caller
+ * retries later) and reported, because retrying cannot fix it.
+ */
+export class AuthInvalidResponseError extends AuthNetworkError {
+  override name = "AuthInvalidResponseError";
+}
+
 /** The server rejected a sign-in attempt (bad or expired Google token, unconfigured server). */
 export class AuthRejectedError extends Error {
   override name = "AuthRejectedError";
 }
+
+/**
+ * The server refused the Google token only because it was already used or is no longer fresh
+ * (a token signs in once, within minutes of being issued). A new token from Google will work.
+ */
+export class GoogleTokenNotFreshError extends AuthRejectedError {
+  override name = "GoogleTokenNotFreshError";
+}
+
+const GOOGLE_TOKEN_NOT_FRESH_CODES = new Set(["google_token_used", "google_token_stale"]);
 
 type Listener = (session: AuthSession | null) => void;
 
@@ -32,8 +57,10 @@ let current: AuthSession | null = readStoredAuthSession();
 // test user, passed when starting Metro. Never set for release bundles, and __DEV__ strips it.
 if (__DEV__ && !current && process.env.EXPO_PUBLIC_DEV_SESSION) {
   try {
-    current = JSON.parse(process.env.EXPO_PUBLIC_DEV_SESSION) as AuthSession;
-    writeStoredAuthSession(current);
+    current = parseAuthSession(JSON.parse(process.env.EXPO_PUBLIC_DEV_SESSION));
+    if (current) {
+      writeStoredAuthSession(current);
+    }
   } catch {
     current = null;
   }
@@ -109,39 +136,52 @@ async function postJson(
   }
 }
 
-function isSessionBody(value: unknown): value is AuthSession {
-  const s = value as Partial<AuthSession> | null;
-  return (
-    !!s &&
-    typeof s.access_token === "string" &&
-    typeof s.refresh_token === "string" &&
-    typeof s.expires_at === "number" &&
-    typeof s.user?.id === "string"
-  );
-}
-
 function detailOf(body: unknown): string | null {
   const detail = (body as { detail?: unknown } | null)?.detail;
   return typeof detail === "string" && detail.length > 0 ? detail : null;
 }
 
-/** Exchange a Google ID token for a Dime session and store it. */
+/** Which terms and privacy policy the user was shown when they tapped sign-in (recorded by the server). */
+export type SignInConsent = { termsVersion: string; privacyVersion: string };
+
+/**
+ * Exchange a Google ID token for a Dime session and store it. Resolves with the session and
+ * whether the server says this user already finished setup (null from a server without the flag).
+ */
 export async function signInWithGoogleIdToken(
   idToken: string,
-): Promise<AuthSession> {
+  consent?: SignInConsent,
+): Promise<SignInResponse> {
   const { status, body } = await postJson("/api/v1/auth/google", {
     id_token: idToken,
+    ...(consent
+      ? {
+          terms_version: consent.termsVersion,
+          privacy_version: consent.privacyVersion,
+        }
+      : {}),
   });
   if (status >= 500 || status === 429) {
     throw new AuthNetworkError("Sign-in is unavailable right now. Try again.");
   }
-  if (status !== 200 || !isSessionBody(body)) {
-    throw new AuthRejectedError(
-      detailOf(body) ?? "Couldn't sign in with Google. Try again.",
-    );
+  if (status !== 200) {
+    const code = (body as { code?: unknown } | null)?.code;
+    const message = detailOf(body) ?? "Couldn't sign in with Google. Try again.";
+    if (status === 401 && typeof code === "string" && GOOGLE_TOKEN_NOT_FRESH_CODES.has(code)) {
+      throw new GoogleTokenNotFreshError(message);
+    }
+    throw new AuthRejectedError(message);
   }
-  commit(body);
-  return body;
+  const parsed = parseSignInResponse(body);
+  if (!parsed) {
+    const error = new AuthInvalidResponseError(
+      "Sign-in is unavailable right now. Try again.",
+    );
+    reportError(error, "auth/google answered 200 with an unusable body");
+    throw error;
+  }
+  commit(parsed.session);
+  return parsed;
 }
 
 async function runRefresh(snapshot: AuthSession): Promise<AuthSession | null> {
@@ -153,12 +193,13 @@ async function runRefresh(snapshot: AuthSession): Promise<AuthSession | null> {
   // The user signed out (or in again) while the request was in flight: drop its result.
   const superseded = current?.refresh_token !== snapshot.refresh_token;
 
-  if (status === 200 && isSessionBody(body)) {
+  const refreshed = status === 200 ? parseAuthSession(body) : null;
+  if (refreshed) {
     if (superseded) {
       return current;
     }
-    commit(body);
-    return body;
+    commit(refreshed);
+    return refreshed;
   }
   if (status === 401) {
     if (!superseded) {
@@ -167,6 +208,13 @@ async function runRefresh(snapshot: AuthSession): Promise<AuthSession | null> {
     return current;
   }
   // 5xx, 429, a malformed body: the session may be fine. Keep it and let the caller retry.
+  if (status === 200) {
+    const error = new AuthInvalidResponseError(
+      "Couldn't refresh the session. Try again later.",
+    );
+    reportError(error, "auth/refresh answered 200 with an unusable body");
+    throw error;
+  }
   throw new AuthNetworkError("Couldn't refresh the session. Try again later.");
 }
 
@@ -231,32 +279,37 @@ export async function getAccessToken(): Promise<string | null> {
 }
 
 /**
- * Tell the server to revoke the session (`global` = every device, `local` = this device only).
- * Rejects when the server could not be reached or refused; the caller still clears the local
- * session.
+ * Tell the server to revoke this device's session (and forget this device's push token, when
+ * given). The refresh token alone authorises it, so an expired access token cannot make the call
+ * fail; nothing is sent as a bearer token. Idempotent on the server. Rejects when the server could
+ * not be reached or refused; the caller still clears the local session.
  *
- * `options.session`: revoke this session instead of the current one, using its tokens as they are
- * (no refresh), so the call can run after the local session has already been cleared.
+ * `options.session`: revoke this session instead of the current one, using its refresh token as
+ * it is (no refresh), so the call can run after the local session has already been cleared.
+ * `options.expoPushToken`: this device's Expo push token, deleted in the same call.
  * `options.timeoutMs`: give up sooner than the default request timeout.
  */
-export async function signOutRemote(
-  scope: "global" | "local",
-  options?: { session?: AuthSession; timeoutMs?: number },
-): Promise<void> {
+export async function signOutRemote(options?: {
+  session?: AuthSession;
+  expoPushToken?: string | undefined;
+  timeoutMs?: number;
+}): Promise<void> {
   const session = options?.session ?? current;
   if (!session) {
     return;
   }
-  const token = options?.session
-    ? session.access_token
-    : await getAccessToken().catch(() => session.access_token);
   const { status } = await postJson(
     "/api/v1/auth/sign-out",
-    { scope, refresh_token: session.refresh_token },
-    token ?? session.access_token,
+    {
+      refresh_token: session.refresh_token,
+      ...(options?.expoPushToken
+        ? { expo_push_token: options.expoPushToken }
+        : {}),
+    },
+    undefined,
     options?.timeoutMs,
   );
-  // 401: the session was already revoked or expired, which is what sign-out wants.
+  // 401 (an older server that still wants a bearer token): the session is gone or expired anyway.
   if (status >= 400 && status !== 401) {
     throw new AuthNetworkError("Sign-out request failed.");
   }

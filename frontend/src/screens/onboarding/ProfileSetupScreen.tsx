@@ -14,7 +14,7 @@ export default function ProfileSetupScreen() {
           avatarUrl={model.avatarUrl}
           username={model.username}
           validation={model.validation}
-          fieldError={null}
+          fieldError={model.usernameError}
           disabled={model.disabled}
           continueDisabled={model.continueDisabled}
           signOutLoading={model.signOutLoading}

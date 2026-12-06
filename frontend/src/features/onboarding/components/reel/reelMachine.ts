@@ -34,6 +34,8 @@ export type ReelAction =
   | { type: "jump"; target: number }
   | { type: "exitDone"; gen: number }
   | { type: "sceneEnd"; gen: number }
+  /** Play the current scene again from its start (resuming after the Pause button). */
+  | { type: "restart" }
   | { type: "setReduceMotion"; value: boolean };
 
 export const INITIAL_REEL_STATE: ReelState = {
@@ -139,6 +141,17 @@ export function reelReducer(state: ReelState, action: ReelAction): ReelState {
         return state;
       }
       return { ...state, ended: true };
+
+    case "restart":
+      if (state.phase !== "playing" || state.reduceMotion) {
+        return state;
+      }
+      return {
+        ...state,
+        gen: state.gen + 1,
+        activeGen: state.gen + 1,
+        ended: false,
+      };
 
     case "setReduceMotion":
       if (action.value === state.reduceMotion) {

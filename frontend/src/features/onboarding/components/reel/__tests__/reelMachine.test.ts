@@ -241,3 +241,25 @@ describe("clock running", () => {
     expect(isClockRunning("exiting", false)).toBe(false);
   });
 });
+
+describe("restart (resuming after Pause)", () => {
+  it("plays the current scene again under a new generation", () => {
+    const state = run([{ type: "step", delta: 1 }, { type: "exitDone", gen: 1 }]);
+    const next = reelReducer(state, { type: "restart" });
+    expect(next).toMatchObject({ index: 1, phase: "playing", ended: false });
+    expect(next.gen).toBe(state.gen + 1);
+    expect(next.activeGen).toBe(next.gen);
+  });
+
+  it("clears an ended scene so it is not stepped past straight away", () => {
+    const ended = { ...INITIAL_REEL_STATE, ended: true };
+    expect(reelReducer(ended, { type: "restart" }).ended).toBe(false);
+  });
+
+  it("is ignored during a swap and under reduced motion", () => {
+    const swapping = run([{ type: "step", delta: 1 }]);
+    expect(reelReducer(swapping, { type: "restart" })).toBe(swapping);
+    const reduced = { ...INITIAL_REEL_STATE, reduceMotion: true };
+    expect(reelReducer(reduced, { type: "restart" })).toBe(reduced);
+  });
+});

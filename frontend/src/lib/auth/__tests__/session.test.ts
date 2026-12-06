@@ -297,20 +297,55 @@ describe("signInWithGoogleIdToken", () => {
   it("posts the id token, stores the session and notifies subscribers", async () => {
     const { session, storage } = load();
     const issued = makeSession({ user: { id: "u9", email: "z@example.com" } });
-    fetchMock.mockResolvedValue(jsonResponse(200, issued));
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, { ...issued, onboarded: false }),
+    );
     const heard: (AuthSession | null)[] = [];
     session.subscribeSession((s) => heard.push(s));
 
     await expect(
       session.signInWithGoogleIdToken("google-id-token"),
-    ).resolves.toEqual(issued);
+    ).resolves.toEqual({ session: issued, onboarded: false });
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       "https://api.test/api/v1/auth/google",
     );
     expect(sentBody()).toEqual({ id_token: "google-id-token" });
+    // The flag is for the caller; it is not part of the stored session.
     expect(storage.readStoredAuthSession()).toEqual(issued);
     expect(heard).toEqual([issued]);
+  });
+
+  it("sends the terms and privacy versions only when given", async () => {
+    const { session } = load();
+    fetchMock.mockResolvedValue(jsonResponse(200, makeSession()));
+    await session.signInWithGoogleIdToken("t", {
+      termsVersion: "2026-12-06",
+      privacyVersion: "2026-12-07",
+    });
+    expect(sentBody()).toEqual({
+      id_token: "t",
+      terms_version: "2026-12-06",
+      privacy_version: "2026-12-07",
+    });
+  });
+
+  it("reads a missing onboarded flag (an older server) as null", async () => {
+    const { session } = load();
+    fetchMock.mockResolvedValue(jsonResponse(200, makeSession()));
+    await expect(session.signInWithGoogleIdToken("t")).resolves.toMatchObject({
+      onboarded: null,
+    });
+  });
+
+  it("accepts a session whose user has no email (the access token no longer carries one)", async () => {
+    const { session } = load();
+    const body = makeSession();
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, { ...body, user: { id: "u1" } }),
+    );
+    const result = await session.signInWithGoogleIdToken("t");
+    expect(result.session.user).toEqual({ id: "u1", email: null });
   });
 
   it("rejects with the server message when the token is refused", async () => {
@@ -324,6 +359,25 @@ describe("signInWithGoogleIdToken", () => {
     expect(session.getSession()).toBeNull();
   });
 
+  it.each(["google_token_used", "google_token_stale"])(
+    "marks a 401 with %s as GoogleTokenNotFreshError (a new Google token will work)",
+    async (code) => {
+      const { session } = load();
+      fetchMock.mockResolvedValue(jsonResponse(401, { detail: "Invalid Google ID token.", code }));
+      const error = await session.signInWithGoogleIdToken("t").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(session.GoogleTokenNotFreshError);
+      expect(error).toBeInstanceOf(session.AuthRejectedError);
+      expect(session.getSession()).toBeNull();
+    },
+  );
+
+  it("a plain 401 is not a fresh-token case", async () => {
+    const { session } = load();
+    fetchMock.mockResolvedValue(jsonResponse(401, { detail: "Invalid Google ID token." }));
+    const error = await session.signInWithGoogleIdToken("t").catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(session.GoogleTokenNotFreshError);
+  });
+
   it("reports an unreachable server as AuthNetworkError", async () => {
     const { session } = load();
     fetchMock.mockRejectedValue(new Error("offline"));
@@ -331,35 +385,65 @@ describe("signInWithGoogleIdToken", () => {
       session.AuthNetworkError,
     );
   });
+
+  it("throws a typed error, without signing in, when a 200 body is not a session", async () => {
+    const { session } = load();
+    fetchMock.mockResolvedValue(jsonResponse(200, { access_token: "x" }));
+    await expect(session.signInWithGoogleIdToken("t")).rejects.toBeInstanceOf(
+      session.AuthInvalidResponseError,
+    );
+    expect(session.getSession()).toBeNull();
+  });
+});
+
+describe("refresh with a malformed 200 body", () => {
+  it("keeps the session and throws a typed (network-class) error", async () => {
+    const { session } = load(makeSession({ expires_at: nowS() + 10 }));
+    fetchMock.mockResolvedValue(jsonResponse(200, { nope: true }));
+    const failure = await session.refreshSession().catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(session.AuthInvalidResponseError);
+    expect(failure).toBeInstanceOf(session.AuthNetworkError);
+    expect(session.getSession()?.refresh_token).toBe("refresh-1");
+  });
 });
 
 describe("signOutRemote", () => {
-  it("posts the scope and refresh token with the access token", async () => {
-    const { session } = load(makeSession());
+  it("posts the refresh token and push token without a bearer token", async () => {
+    const { session } = load(makeSession({ expires_at: nowS() - 5 }));
     fetchMock.mockResolvedValue(jsonResponse(204, null));
-    await session.signOutRemote("global");
+    await session.signOutRemote({ expoPushToken: "ExponentPushToken[abc]" });
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://api.test/api/v1/auth/sign-out");
-    expect((init.headers as Record<string, string>)["Authorization"]).toBe(
-      "Bearer access-1",
-    );
-    expect(sentBody()).toEqual({ scope: "global", refresh_token: "refresh-1" });
+    expect(
+      (init.headers as Record<string, string>)["Authorization"],
+    ).toBeUndefined();
+    expect(sentBody()).toEqual({
+      refresh_token: "refresh-1",
+      expo_push_token: "ExponentPushToken[abc]",
+    });
+    // The expired access token is never refreshed for this call.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits the push token when none is known and works on a session already cleared locally", async () => {
+    const { session } = load();
+    fetchMock.mockResolvedValue(jsonResponse(204, null));
+    await session.signOutRemote({ session: makeSession() });
+    expect(sentBody()).toEqual({ refresh_token: "refresh-1" });
   });
 
   it("treats 401 (already revoked) as done and rejects on other failures", async () => {
     const { session } = load(makeSession());
     fetchMock.mockResolvedValueOnce(jsonResponse(401, null));
-    await expect(session.signOutRemote("local")).resolves.toBeUndefined();
+    await expect(session.signOutRemote()).resolves.toBeUndefined();
     fetchMock.mockResolvedValueOnce(jsonResponse(500, null));
-    await expect(session.signOutRemote("local")).rejects.toBeInstanceOf(Error);
+    await expect(session.signOutRemote()).rejects.toBeInstanceOf(Error);
     fetchMock.mockRejectedValueOnce(new Error("offline"));
-    await expect(session.signOutRemote("local")).rejects.toBeInstanceOf(Error);
+    await expect(session.signOutRemote()).rejects.toBeInstanceOf(Error);
   });
 
   it("does nothing when signed out", async () => {
-    await expect(
-      load().session.signOutRemote("global"),
-    ).resolves.toBeUndefined();
+    await expect(load().session.signOutRemote()).resolves.toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import { useIsFocused } from "@react-navigation/native";
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   cancelAnimation,
   runOnJS,
@@ -13,7 +13,7 @@ import { timings } from "@/constants/motion";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { triggerTickHaptic } from "@/lib/haptics/nativeHaptics";
 
-import { useAppIsActive, useScreenReaderEnabled } from "./reelEnvironment";
+import { useAppIsActive, useScreenReaderEnabled } from "@/hooks/useAppEnvironment";
 import {
   isReelAnimating,
   REEL_SCENE_MS,
@@ -52,6 +52,12 @@ export function useReelController({ paused }: { paused: boolean }) {
 
   const [state, dispatch] = useReducer(reelReducer, INITIAL_REEL_STATE);
   const [pressHeld, setPressHeld] = useState(false);
+  // The Pause / Play button (WCAG 2.2.2). Until it is pressed the reel follows the system setting:
+  // with Reduce Motion on it starts paused.
+  const [manualPause, setManualPause] = useState<boolean | null>(null);
+  const userPaused = manualPause ?? reduceMotion;
+  const userPausedRef = useRef(userPaused);
+  userPausedRef.current = userPaused;
 
   /** ms since the playing scene started; every scene derives its frame from it. */
   const clock = useSharedValue(0);
@@ -67,7 +73,7 @@ export function useReelController({ paused }: { paused: boolean }) {
   const runInputs = {
     appActive,
     screenFocused,
-    externalPause: paused,
+    externalPause: paused || userPaused,
     held: pressHeld,
     reduceMotion,
     screenReader,
@@ -125,7 +131,10 @@ export function useReelController({ paused }: { paused: boolean }) {
 
     // The clock is reset BEFORE the scene is announced: the progress fill only reads the clock
     // once `sceneGen` matches its scene, so it can never show the previous scene's time.
-    clock.value = stateReduceMotion ? REEL_SCENE_MS : 0;
+    // A scene that is started while the reel is paused (browsing with the buttons) shows its
+    // finished frame instead of a frozen empty one.
+    clock.value =
+      stateReduceMotion || userPausedRef.current ? REEL_SCENE_MS : 0;
     sceneGen.value = gen;
     if (stateReduceMotion) {
       fade.value = 1;
@@ -185,6 +194,15 @@ export function useReelController({ paused }: { paused: boolean }) {
   const jumpTo = useCallback((target: number) => {
     dispatch({ type: "jump", target });
   }, []);
+  const togglePause = useCallback(() => {
+    if (userPausedRef.current) {
+      // Resuming plays the scene again from its start; its clock may be parked at the end.
+      dispatch({ type: "restart" });
+      setManualPause(false);
+    } else {
+      setManualPause(true);
+    }
+  }, []);
 
   return {
     index: state.index,
@@ -198,10 +216,13 @@ export function useReelController({ paused }: { paused: boolean }) {
     sceneGen,
     /** The reduced-motion setting the playing scene was set up with (what the scenes render). */
     reduceMotion: stateReduceMotion,
+    /** The Pause button is on (or Reduce Motion, which starts the reel paused). */
+    userPaused,
     screenReader,
     goNext,
     goPrev,
     jumpTo,
+    togglePause,
     onSceneEnd,
     setPressHeld,
   };

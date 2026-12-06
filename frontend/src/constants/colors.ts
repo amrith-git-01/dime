@@ -58,8 +58,11 @@ export const accentHeat3 = "rgba(43, 63, 224, 0.60)";
 /** Credit amounts, positive net — text/small badge only. */
 export const success = "#1A8754";
 
-/** Overspend amounts, destructive actions — text/small badge only. */
-export const danger = "#D6394A";
+/**
+ * Overspend amounts, destructive actions — text/small badge only. 5.15:1 on `paper`, 4.58:1 on
+ * `dangerTint` over `paper` (small text needs 4.5:1).
+ */
+export const danger = "#C72F3F";
 
 /** 80% threshold warning — text/small badge only. */
 export const warning = "#B5790A";

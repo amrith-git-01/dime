@@ -1,6 +1,6 @@
 import { useFocusEffect } from "@react-navigation/native";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { BackHandler } from "react-native";
 
 import { upsertBudget } from "@/features/budgets/api/budgetsApi";
@@ -12,11 +12,13 @@ import {
   sanitizeBudgetInput,
 } from "@/features/onboarding/utils/goalInput";
 import { useConfirmSignOut } from "@/features/auth/hooks/useConfirmSignOut";
+import { uploadProfileAvatarFromUrl } from "@/features/profile/api/avatarApi";
 import { useSaveProfileMutation } from "@/features/profile/hooks/useSaveProfileMutation";
+import { classifyProfileSaveError } from "@/features/profile/utils/profileSaveError";
+import { useToast } from "@/features/toast/useToast";
 import { useProfileSetup } from "@/hooks/useProfileSetup";
-import { parseFastApiError } from "@/lib/api/parseFastApiError";
-import { uploadProfileAvatarFromUrl } from "@/lib/api/uploadProfileAvatar";
-import { setStoredGoal } from "@/lib/onboarding/goalStorage";
+import { clearStoredGoal, setStoredGoal } from "@/lib/onboarding/goalStorage";
+import { reportError } from "@/lib/reportError";
 import { useSessionUserId } from "@/hooks/useSessionUserId";
 
 /** `profile`: avatar and username. `goal`: "What do you want from Dime?" (saved together with the profile). */
@@ -26,25 +28,41 @@ export function useProfileSetupScreenModel() {
   const { avatarUrl, refreshAvatarSeed, username, setUsername, validation } =
     useProfileSetup();
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [avatarUploadError, setAvatarUploadError] = useState<string | null>(
-    null,
-  );
+  /** A problem that is not about the username (shown on the goal step, where the save is made). */
+  const [saveError, setSaveError] = useState<string | null>(null);
+  /** The server refused the username: shown on the username field, on the step that has it. */
+  const [usernameError, setUsernameError] = useState<string | null>(null);
 
   const [step, setStep] = useState<ProfileSetupStep>("profile");
   const [goal, setGoal] = useState<OnboardingGoal | null>(null);
   const [budgetText, setBudgetText] = useState("");
   const queryClient = useQueryClient();
   const { userId } = useSessionUserId();
+  const { showToast } = useToast();
 
   const saveProfileMutation = useSaveProfileMutation();
   const { confirmSignOut, signOutLoading, signOutConfirmModalProps } =
     useConfirmSignOut();
+
+  /** A save is running: a second tap must not start another one. */
+  const savingRef = useRef(false);
+  /** The avatar already uploaded for this picked image, so a retry does not upload it again. */
+  const uploadedAvatarRef = useRef<{ source: string; url: string } | null>(
+    null,
+  );
+
+  const saving = saveProfileMutation.isPending || uploadingAvatar;
+  const busy = saving || signOutLoading;
 
   useFocusEffect(
     useCallback(() => {
       const subscription = BackHandler.addEventListener(
         "hardwareBackPress",
         () => {
+          // While saving or signing out Back does nothing: it would start a sign-out mid-save.
+          if (busy) {
+            return true;
+          }
           if (step === "goal") {
             setStep("profile");
           } else {
@@ -54,33 +72,55 @@ export function useProfileSetupScreenModel() {
         },
       );
       return () => subscription.remove();
-    }, [confirmSignOut, step]),
+    }, [busy, confirmSignOut, step]),
   );
 
   const handleUsernameChange = useCallback(
     (text: string) => {
       setUsername(text);
-      saveProfileMutation.reset();
-      setAvatarUploadError(null);
+      setUsernameError(null);
+      setSaveError(null);
     },
-    [saveProfileMutation, setUsername],
+    [setUsername],
   );
 
   // Saving the profile is what moves the app on to Home, so the goal (and its budget) are saved first.
   const handleFinish = useCallback(
     async (skip: boolean) => {
+      if (savingRef.current) {
+        return;
+      }
+      savingRef.current = true;
+      setSaveError(null);
+      setUsernameError(null);
+      setUploadingAvatar(true);
+      let budgetSaveFailed = false;
       try {
-        setAvatarUploadError(null);
-        setUploadingAvatar(true);
-        const { avatar_url: uploadedAvatarUrl } =
-          await uploadProfileAvatarFromUrl(avatarUrl);
+        // Once per picked image: a retry after a failed save reuses the stored copy.
+        let uploadedAvatarUrl: string;
+        if (uploadedAvatarRef.current?.source === avatarUrl) {
+          uploadedAvatarUrl = uploadedAvatarRef.current.url;
+        } else {
+          uploadedAvatarUrl = (await uploadProfileAvatarFromUrl(avatarUrl))
+            .avatar_url;
+          uploadedAvatarRef.current = {
+            source: avatarUrl,
+            url: uploadedAvatarUrl,
+          };
+        }
+
         const { stored, budgetAmount } = resolveGoalSubmission(
           goal,
           budgetText,
           skip,
         );
-        if (userId && stored) {
-          setStoredGoal(userId, stored);
+        if (userId) {
+          if (stored) {
+            setStoredGoal(userId, stored);
+          } else if (skip) {
+            // Skip after a failed Continue must not keep the goal that attempt stored.
+            clearStoredGoal(userId);
+          }
         }
         if (budgetAmount) {
           // Straight to the API (not the mutation hook, which would ask for notifications mid-setup).
@@ -91,8 +131,9 @@ export function useProfileSetupScreenModel() {
               queryKey: budgetQueryKeys.all,
             });
             invalidateBudgetAlertQueries(queryClient);
-          } catch {
-            // offered again from the budget screens
+          } catch (budgetError) {
+            budgetSaveFailed = true;
+            reportError(budgetError, "profile setup budget save failed");
           }
         }
         await saveProfileMutation.mutateAsync({
@@ -100,9 +141,24 @@ export function useProfileSetupScreenModel() {
           currency: "INR",
           avatarUrl: uploadedAvatarUrl,
         });
+        if (budgetSaveFailed) {
+          showToast({
+            variant: "warning",
+            message:
+              "We couldn't save your budget yet. You can set it from the Budgets tab.",
+          });
+        }
       } catch (error) {
-        setAvatarUploadError(parseFastApiError(error));
+        const failure = classifyProfileSaveError(error);
+        if (failure.field === "username") {
+          // The message belongs to the username field, which is on the first step.
+          setUsernameError(failure.message);
+          setStep("profile");
+        } else {
+          setSaveError(failure.message);
+        }
       } finally {
+        savingRef.current = false;
         setUploadingAvatar(false);
       }
     },
@@ -112,6 +168,7 @@ export function useProfileSetupScreenModel() {
       goal,
       queryClient,
       saveProfileMutation,
+      showToast,
       userId,
       username,
     ],
@@ -119,23 +176,8 @@ export function useProfileSetupScreenModel() {
 
   const handleGoalChange = useCallback((next: OnboardingGoal) => {
     setGoal(next);
-    setAvatarUploadError(null);
+    setSaveError(null);
   }, []);
-
-  const fieldError = useMemo(() => {
-    if (avatarUploadError) {
-      return avatarUploadError;
-    }
-    if (saveProfileMutation.error) {
-      return parseFastApiError(saveProfileMutation.error);
-    }
-    return null;
-  }, [avatarUploadError, saveProfileMutation.error]);
-
-  const busy =
-    saveProfileMutation.isPending || uploadingAvatar || signOutLoading;
-
-  const saving = saveProfileMutation.isPending || uploadingAvatar;
 
   return {
     step,
@@ -144,7 +186,10 @@ export function useProfileSetupScreenModel() {
     avatarUrl,
     username,
     validation,
-    fieldError,
+    /** Shown on the username field. */
+    usernameError,
+    /** Shown on the goal step. */
+    fieldError: saveError,
     disabled: busy,
     continueLoading: saving,
     continueDisabled: busy || !validation.isValid,

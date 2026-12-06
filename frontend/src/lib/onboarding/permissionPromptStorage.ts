@@ -1,8 +1,6 @@
-import { createMMKV } from "react-native-mmkv";
+import { onboardingMmkv } from "./onboardingMmkv";
 
 /** Device-level, like the OS permission itself: not wiped on sign-out. */
-const onboardingMmkv = createMMKV({ id: "dime-onboarding" });
-
 const NOTIFICATIONS_ASKED_KEY = "permissions.notifications_asked_in_context";
 
 /** True once the in-app "why we want notifications" prompt has been shown on this device. */

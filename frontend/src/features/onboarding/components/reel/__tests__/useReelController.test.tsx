@@ -378,4 +378,62 @@ describe("useReelController", () => {
     reel.unmount();
     expect(jest.getTimerCount()).toBe(baseline);
   });
+
+  it("Pause stops the clock and the auto-advance; Play restarts the scene from its beginning", async () => {
+    const reel = await mount();
+    play(1000);
+    expect(controller.userPaused).toBe(false);
+
+    act(() => {
+      controller.togglePause();
+    });
+    expect(controller.userPaused).toBe(true);
+    expect(controller.running.value).toBe(0);
+    const frozenAt = controller.clock.value;
+    play(REEL_SCENE_MS * 2);
+    expect(controller.clock.value).toBe(frozenAt);
+    expect(controller.index).toBe(0);
+
+    act(() => {
+      controller.togglePause();
+    });
+    expect(controller.userPaused).toBe(false);
+    expect(controller.clock.value).toBe(0);
+    expect(controller.running.value).toBe(1);
+    play(500);
+    expect(controller.clock.value).toBeGreaterThan(400);
+    reel.unmount();
+  });
+
+  it("buttons still change scene while paused, and the new scene shows its finished frame", async () => {
+    const reel = await mount();
+    act(() => {
+      controller.togglePause();
+    });
+    act(() => {
+      controller.goNext(false);
+    });
+    finishFade();
+    expect(controller.index).toBe(1);
+    expect(controller.userPaused).toBe(true);
+    expect(controller.running.value).toBe(0);
+    expect(controller.clock.value).toBe(REEL_SCENE_MS);
+    play(REEL_SCENE_MS * 2);
+    expect(controller.index).toBe(1);
+    reel.unmount();
+  });
+
+  it("navigating with the buttons while playing keeps auto-advancing", async () => {
+    const reel = await mount();
+    act(() => {
+      controller.goNext(true);
+    });
+    finishFade();
+    expect(controller.index).toBe(1);
+    expect(controller.userPaused).toBe(false);
+    play(REEL_SCENE_MS + 100);
+    finishFade();
+    expect(controller.index).toBe(2);
+    reel.unmount();
+  });
 });

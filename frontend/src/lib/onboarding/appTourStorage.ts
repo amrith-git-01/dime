@@ -1,7 +1,6 @@
-import { createMMKV } from "react-native-mmkv";
+import { onboardingMmkv } from "./onboardingMmkv";
 
 /** Device-level onboarding flags (the file the retired welcome carousel used); tour keys are per user, so sign-out need not wipe it. */
-const onboardingMmkv = createMMKV({ id: "dime-onboarding" });
 
 /** The first-expense tour kept its original key, so accounts that already finished it stay done. */
 const completedKey = (userId: string) => `app_tour.completed.v1:${userId}`;

@@ -1,10 +1,9 @@
-import { dicebearAdventurerNeutralUrl } from "@/lib/avatar/dicebearAdventurerNeutralUrl";
-
 import type { MeResponse } from "./types";
 
 export type ProfileDisplay = {
   displayName: string;
-  avatarUrl: string;
+  /** The stored picture, or null: the app then draws the person's initials (see `AvatarImage`). */
+  avatarUrl: string | null;
 };
 
 function displayNameFromEmail(email: string | null): string {
@@ -14,18 +13,13 @@ function displayNameFromEmail(email: string | null): string {
   return email.slice(0, at);
 }
 
-/** Resolve greeting label and avatar URL from a profile row (or session user id). */
+/** Resolve greeting label and avatar URL from a profile row. */
 export function resolveProfileDisplay(
   profile: MeResponse | null | undefined,
-  fallbackUserId: string | null | undefined,
 ): ProfileDisplay {
   const username = profile?.username ?? null;
   const email = profile?.email ?? null;
-  const avatarUrlFromDb =
-    profile?.avatar_url?.trim() && profile.avatar_url.trim().length > 0
-      ? profile.avatar_url.trim()
-      : null;
-  const userIdForDicebear = profile?.id ?? fallbackUserId ?? null;
+  const avatarUrl = profile?.avatar_url?.trim() || null;
 
   const trimmed = username?.trim();
   const displayName = trimmed
@@ -34,10 +28,6 @@ export function resolveProfileDisplay(
         const fromEmail = displayNameFromEmail(email);
         return fromEmail.length > 0 ? fromEmail : "You";
       })();
-
-  const avatarUrl = avatarUrlFromDb
-    ? avatarUrlFromDb
-    : dicebearAdventurerNeutralUrl(userIdForDicebear ?? "dime");
 
   return { displayName, avatarUrl };
 }

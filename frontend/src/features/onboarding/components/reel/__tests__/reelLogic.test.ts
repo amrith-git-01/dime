@@ -7,6 +7,7 @@ import {
   REEL_CARD_HEIGHT,
   REEL_CARD_WIDTH,
   REEL_CHROME_HEIGHT,
+  reelChromeHeight,
   REEL_MIN_CARD_HEIGHT,
   REEL_MIN_SCALE,
   REEL_SCENE_COUNT,
@@ -220,5 +221,25 @@ describe("layout fitting", () => {
     expect(computeReelLayout(328, 100 + REEL_CHROME_HEIGHT).visible).toBe(false);
     expect(computeReelLayout(328, 0).visible).toBe(false);
     expect(computeReelLayout(0, 700).visible).toBe(false);
+  });
+});
+
+describe("chrome height follows the font scale", () => {
+  it("is the old fixed height at 1.2x and never smaller at 1x", () => {
+    expect(reelChromeHeight(1.2)).toBe(REEL_CHROME_HEIGHT);
+    expect(reelChromeHeight(1)).toBeLessThan(REEL_CHROME_HEIGHT);
+  });
+
+  it("reserves two caption lines once the scale is large, capped at 1.5x", () => {
+    expect(reelChromeHeight(2)).toBe(16 + 72 + 10 + 16 + 8 + 32);
+    expect(reelChromeHeight(3)).toBe(reelChromeHeight(2));
+    expect(reelChromeHeight(1.6)).toBeGreaterThan(reelChromeHeight(1.3));
+  });
+
+  it("gives the card less room at a large scale, or hides the reel", () => {
+    const normal = computeReelLayout(328, 420, 1);
+    const large = computeReelLayout(328, 420, 2);
+    expect(large.height).toBeLessThanOrEqual(normal.height);
+    expect(computeReelLayout(328, 200, 2).visible).toBe(false);
   });
 });
