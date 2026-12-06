@@ -104,7 +104,7 @@ describe("AuthScreen", () => {
   it("shows the headline, subhead and button, without the trust row", () => {
     const tree = render();
     const all = texts(tree);
-    expect(all).toContain("Know where every rupee goes");
+    expect(all).toContain("Know where your money goes");
     expect(all).toContain("Log it in seconds. Watch your month take shape.");
     expect(all).toContain("Continue with Google");
     expect(all).not.toContain("No bank login · Your data is never sold");

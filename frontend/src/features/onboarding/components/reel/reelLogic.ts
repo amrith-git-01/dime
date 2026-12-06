@@ -1,6 +1,6 @@
 /**
  * Pure logic of the Welcome feature reel: scene list, index math, when the reel may animate or
- * auto-advance, swipe resolution and layout fitting. No React, no Reanimated: unit tested.
+ * auto-advance and layout fitting. No React, no Reanimated: unit tested.
  */
 
 export const REEL_SCENES = [
@@ -25,21 +25,21 @@ export const REEL_SCENE_MS = 3500;
  */
 export const REEL_CARD_WIDTH = 320;
 export const REEL_CARD_HEIGHT = 264;
+/** The round previous / next buttons under the progress bar (visual size; the touch target adds hitSlop). */
+export const REEL_CHEVRON_SIZE = 32;
+export const REEL_CHEVRON_GAP = 8;
 /**
- * Height around the card: gap (16) + one caption line + gap (10) + segments (16) below it. The
- * caption allows 1.2x font scaling, so its 24 dp line is reserved as 29.
+ * Height around the card: gap (16) + one caption line + gap (10) + segments (16) below it, then the
+ * chevron row (gap 8 + 32). The caption allows 1.2x font scaling, so its 24 dp line is reserved as 29.
  */
-export const REEL_CHROME_HEIGHT = 71;
+export const REEL_CHROME_HEIGHT =
+  16 + 29 + 10 + 16 + REEL_CHEVRON_GAP + REEL_CHEVRON_SIZE;
 export const REEL_MIN_SCALE = 0.55;
 /**
  * Below this much room for the card the reel is dropped rather than squeezed unreadable. It is the
  * card's height at the scale floor, so a visible reel never draws taller than the room it was given.
  */
 export const REEL_MIN_CARD_HEIGHT = Math.ceil(REEL_CARD_HEIGHT * REEL_MIN_SCALE);
-
-/** A horizontal drag past this distance (dp) or fling past this speed (dp/s) changes scene. */
-const SWIPE_DISTANCE = 48;
-const SWIPE_VELOCITY = 600;
 
 /** Wraps any integer into `0..count-1` (so -1 is the last scene). */
 export function wrapIndex(index: number, count: number = REEL_SCENE_COUNT) {
@@ -76,7 +76,7 @@ export type ReelRunInputs = {
   screenFocused: boolean;
   /** Something else asked for a pause (Google sign-in in progress). */
   externalPause: boolean;
-  /** The user is pressing or dragging the card. */
+  /** The user is pressing (holding) the card. */
   held: boolean;
   reduceMotion: boolean;
   screenReader: boolean;
@@ -99,17 +99,6 @@ export function isReelAnimating(inputs: ReelRunInputs) {
  */
 export function shouldAutoAdvance(inputs: ReelRunInputs) {
   return isReelAnimating(inputs) && !inputs.screenReader;
-}
-
-/** +1 = next (swipe left), -1 = previous (swipe right), 0 = not a swipe. */
-export function resolveSwipe(translationX: number, velocityX: number): -1 | 0 | 1 {
-  if (Math.abs(translationX) >= SWIPE_DISTANCE) {
-    return translationX < 0 ? 1 : -1;
-  }
-  if (Math.abs(velocityX) >= SWIPE_VELOCITY && Math.abs(translationX) > 8) {
-    return velocityX < 0 ? 1 : -1;
-  }
-  return 0;
 }
 
 export type SegmentFill = "full" | "live" | "empty";

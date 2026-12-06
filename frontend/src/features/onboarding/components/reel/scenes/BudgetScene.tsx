@@ -4,11 +4,15 @@ import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { radius, spacing } from "@/constants";
 import { fontFamilies } from "@/constants/fonts";
 import { createThemedStyles } from "@/theme";
-import { formatInrCompact } from "@/utils/currency";
 
 import { ReelText, type ReelSceneProps } from "../ReelParts";
 import { easeOut, seg } from "../reelMotion";
-import { MONTH_BUDGET, MONTH_RECURRING, MONTH_TOTAL } from "../reelStory";
+import {
+  formatStoryAmount,
+  MONTH_BUDGET,
+  MONTH_RECURRING,
+  MONTH_TOTAL,
+} from "../reelStory";
 import { SCENE_HEIGHT, SCENE_WIDTH } from "../reelStyles";
 import { useClockValue } from "../useClockValue";
 
@@ -18,6 +22,7 @@ const RECURRING = MONTH_RECURRING;
 const FLEXIBLE = SPENT - RECURRING;
 const FINAL_PROGRESS = SPENT / BUDGET;
 const BAR_HEIGHT = 5;
+const WHOLE = { whole: true } as const;
 
 // The card settles in, the bar fills to ~62% while the numbers count, then the split fades in.
 const ENTER_END = 450;
@@ -56,14 +61,14 @@ export function BudgetScene({ clock, initialMs }: ReelSceneProps) {
           <ReelText style={local.eyebrow}>THIS MONTH</ReelText>
           <ReelText style={local.monthLabel}>Monthly budget</ReelText>
         </View>
-        <ReelText style={local.heroAmount}>{formatInrCompact(spent)}</ReelText>
+        <ReelText style={local.heroAmount}>{formatStoryAmount(spent, WHOLE)}</ReelText>
         <Animated.View style={splitStyle}>
           <ReelText style={local.splitLine}>
-            {`Recurring ${formatInrCompact(RECURRING)} · Flexible ${formatInrCompact(FLEXIBLE)}`}
+            {`Recurring ${formatStoryAmount(RECURRING, WHOLE)} · Flexible ${formatStoryAmount(FLEXIBLE, WHOLE)}`}
           </ReelText>
         </Animated.View>
         <ReelText style={local.statusLine}>
-          {`${formatInrCompact(left)} left of ${formatInrCompact(BUDGET)}`}
+          {`${formatStoryAmount(left, WHOLE)} left of ${formatStoryAmount(BUDGET, WHOLE)}`}
           <ReelText style={local.statusLineMuted}>{` · ${used}% used`}</ReelText>
         </ReelText>
         <View style={local.track}>

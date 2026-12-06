@@ -5,7 +5,6 @@ import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { CategoryLucideIcon } from "@/components/categories/CategoryLucideIcon";
 import { radius, withAlpha } from "@/constants";
 import { createThemedStyles, useTheme } from "@/theme";
-import { formatInrCompact } from "@/utils/currency";
 
 import {
   REEL_CATEGORIES,
@@ -13,17 +12,23 @@ import {
   ReelText,
   type ReelSceneProps,
 } from "../ReelParts";
+import { reelCurrencySymbol, REEL_DECIMALS } from "../reelCurrency";
 import { easeOut, easeOutBack, lerp, seg } from "../reelMotion";
 import {
+  formatStoryAmount,
   MONTH_TOTAL,
   MONTH_TOTAL_BEFORE_QUICK_ADD,
+  REEL_MONEY,
   REEL_PAYEES,
 } from "../reelStory";
 import { ROW_HEIGHT, useReelStyles } from "../reelStyles";
 import { useClockValue } from "../useClockValue";
 
-const ENTRY_AMOUNT = REEL_PAYEES.chai.amount;
-const ENTRY_DIGITS = String(ENTRY_AMOUNT);
+// The amount is typed like a keypad: in minor units, so 4.80 reads 0.04, 0.48, 4.80.
+const ENTRY_MINOR_UNITS = 10 ** REEL_DECIMALS[REEL_MONEY.currency];
+const ENTRY_DIGITS = String(
+  Math.round(REEL_PAYEES.coffee.amount * ENTRY_MINOR_UNITS),
+);
 const START_TOTAL = MONTH_TOTAL_BEFORE_QUICK_ADD;
 const FINAL_TOTAL = MONTH_TOTAL;
 
@@ -109,8 +114,10 @@ export function QuickAddScene({ clock, initialMs }: ReelSceneProps) {
 
   const amountLabel =
     typed === 0
-      ? "₹"
-      : formatInrCompact(Number(ENTRY_DIGITS.slice(0, typed)));
+      ? reelCurrencySymbol(REEL_MONEY.currency)
+      : formatStoryAmount(
+          Number(ENTRY_DIGITS.slice(0, typed)) / ENTRY_MINOR_UNITS,
+        );
 
   return (
     <View style={styles.scene}>
@@ -118,7 +125,7 @@ export function QuickAddScene({ clock, initialMs }: ReelSceneProps) {
         <View style={styles.header}>
           <ReelText style={styles.headerLabel}>This month</ReelText>
           <ReelText style={styles.headerTotal}>
-            {formatInrCompact(total)}
+            {formatStoryAmount(total, { whole: true })}
           </ReelText>
         </View>
         <View style={local.plusWrap}>
@@ -153,7 +160,7 @@ export function QuickAddScene({ clock, initialMs }: ReelSceneProps) {
             </View>
             <View style={styles.rowText}>
               <Animated.View style={titleStyle}>
-                <ReelText style={styles.rowTitle}>{REEL_PAYEES.chai.title}</ReelText>
+                <ReelText style={styles.rowTitle}>{REEL_PAYEES.coffee.title}</ReelText>
               </Animated.View>
               <Animated.View style={[styles.chip, chipStyle]}>
                 <ReelText style={styles.chipText}>{food.name}</ReelText>
@@ -164,9 +171,9 @@ export function QuickAddScene({ clock, initialMs }: ReelSceneProps) {
         </Animated.View>
 
         {/* Newest first: the rows the Voice and Receipt scenes added. */}
-        <ReelPayeeRow payee={REEL_PAYEES.smoor} />
-        <ReelPayeeRow payee={REEL_PAYEES.swiggy} />
-        <ReelPayeeRow payee={REEL_PAYEES.rapido} />
+        <ReelPayeeRow payee={REEL_PAYEES.bakery} />
+        <ReelPayeeRow payee={REEL_PAYEES.lunch} />
+        <ReelPayeeRow payee={REEL_PAYEES.taxi} />
       </View>
     </View>
   );

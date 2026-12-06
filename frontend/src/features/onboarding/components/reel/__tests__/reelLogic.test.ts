@@ -13,7 +13,6 @@ import {
   REEL_SCENES,
   reelAccessibilityLabel,
   resolveSegmentJump,
-  resolveSwipe,
   shouldAutoAdvance,
   wrapIndex,
   type ReelRunInputs,
@@ -126,24 +125,6 @@ describe("pause conditions", () => {
   });
 });
 
-describe("swipe resolution", () => {
-  it("a long drag left goes next, right goes previous", () => {
-    expect(resolveSwipe(-60, 0)).toBe(1);
-    expect(resolveSwipe(60, 0)).toBe(-1);
-  });
-
-  it("a short fast fling counts, a short slow drag does not", () => {
-    expect(resolveSwipe(-20, -900)).toBe(1);
-    expect(resolveSwipe(20, 900)).toBe(-1);
-    expect(resolveSwipe(-20, -100)).toBe(0);
-    expect(resolveSwipe(0, 0)).toBe(0);
-  });
-
-  it("ignores a fast flick that barely moved (a tap)", () => {
-    expect(resolveSwipe(2, 900)).toBe(0);
-  });
-});
-
 describe("segment fill", () => {
   it("fills past, runs the active one and empties the rest", () => {
     expect(getSegmentFill(0, 2, false, "playing")).toBe("full");
@@ -183,8 +164,8 @@ describe("accessibility label", () => {
 });
 
 describe("layout fitting", () => {
-  it("reserves the caption (16 + 29) and the progress bar (10 + 16) under the card", () => {
-    expect(REEL_CHROME_HEIGHT).toBe(16 + 29 + 10 + 16);
+  it("reserves the caption (16 + 29), the progress bar (10 + 16) and the chevron row (8 + 32) under the card", () => {
+    expect(REEL_CHROME_HEIGHT).toBe(16 + 29 + 10 + 16 + 8 + 32);
   });
 
   it("uses full size when there is plenty of room", () => {
