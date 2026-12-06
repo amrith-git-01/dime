@@ -327,6 +327,15 @@ describe('user_settings insert-or-ignore', () => {
     expect(await oneRow('user_settings', 'user_id = ?', USER_ID)).toMatchObject({ budget_monthly_warn_pct: 70, weekly_email_enabled: 0 });
   });
 
+  it('R-04: digest emails default to off for a new row, written explicitly', async () => {
+    const row = await insertDefaults(testDb(), USER_ID);
+    expect(row).toMatchObject({ weekly_email_enabled: false, monthly_email_enabled: false });
+    expect(await oneRow('user_settings', 'user_id = ?', USER_ID)).toMatchObject({ weekly_email_enabled: 0, monthly_email_enabled: 0 });
+    // An explicit override still wins (a user who unsubscribes before their first settings read, or opts in).
+    await testDb().prepare('DELETE FROM user_settings').run();
+    expect(await insertDefaults(testDb(), USER_ID, { weekly_email_enabled: true })).toMatchObject({ weekly_email_enabled: true, monthly_email_enabled: false });
+  });
+
   it('stores card_layouts as NULL by default and as the given JSON when passed', async () => {
     await insertDefaults(testDb(), USER_ID);
     expect(await oneRow('user_settings', 'user_id = ?', USER_ID)).toMatchObject({ card_layouts: null });

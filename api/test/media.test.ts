@@ -142,7 +142,7 @@ describe('GET /media/* avatars', () => {
     expect(new Uint8Array(await plain.arrayBuffer())).toEqual(PNG);
 
     const versioned = await get(`/media/${AVATAR}?v=123`);
-    expect(versioned.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(versioned.headers.get('cache-control')).toBe('public, max-age=604800, immutable');
   });
 
   it('answers 304 to a matching If-None-Match', async () => {

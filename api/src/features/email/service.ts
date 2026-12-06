@@ -14,16 +14,16 @@ import type { Publisher } from '../realtime/events';
 import { envPublisher } from '../realtime/publish';
 import { patch as patchSettings, userToday } from '../user-settings/service';
 import { UnsubscribeSecretError, signUnsubscribeToken, unsubscribeUrl, verifyUnsubscribeToken } from './tokens';
-import type { DigestKind } from './tokens';
+import type { UnsubscribeKind } from './tokens';
 
 export interface WelcomeEmailInput {
   userId: string;
-  /** Account email from the JWT; the caller only invokes the service when it is non-empty. */
+  /** Account email from `users.email`; the caller only invokes the service when it is non-empty. */
   email: string;
   username: string | null;
 }
 
-/** Email entry points used by other features (`GET /me` triggers the welcome email). */
+/** Email entry points used by other features (`PUT /me/profile` triggers the welcome email, once, when setup is first completed). */
 export interface EmailService {
   /**
    * Send the one-time welcome email unless `email_sends` already has `(user_id, 'welcome', 'once')`.
@@ -66,14 +66,10 @@ export function assetBase(config: AppConfig): string {
   return config.email.assetBaseUrl ?? `${config.email.publicBaseUrl}/email`;
 }
 
-async function unsubscribeUrls(config: AppConfig, userId: string): Promise<{ weekly: string; monthly: string }> {
+/** Signed unsubscribe link for one digest, or for `all` of them. */
+async function unsubscribeLink(config: AppConfig, userId: string, kind: UnsubscribeKind): Promise<string> {
   const secret = config.email.unsubscribeSecret;
-  const [weekly, monthly] = await Promise.all(
-    (['weekly', 'monthly'] as const).map(async (kind) =>
-      unsubscribeUrl({ publicBase: config.email.publicBaseUrl, token: await signUnsubscribeToken({ secret, userId, kind }) }),
-    ),
-  );
-  return { weekly: weekly as string, monthly: monthly as string };
+  return unsubscribeUrl({ publicBase: config.email.publicBaseUrl, token: await signUnsubscribeToken({ secret, userId, kind }) });
 }
 
 /** Whether sending is configured; logs why not (S3: no hardcoded fallback secret, so it just skips). */
@@ -99,7 +95,8 @@ export async function sendWelcome(deps: EmailDeps, input: WelcomeEmailInput): Pr
 
   let messageId: string | null;
   try {
-    const urls = await unsubscribeUrls(deps.config, input.userId);
+    // The welcome email's header link switches off every digest (not only the weekly one).
+    const unsubscribe = await unsubscribeLink(deps.config, input.userId, 'all');
     const [quoteText, quoteAuthor] = await deps.quote();
     const name = displayName(input.username, input.email);
     messageId = await deps.brevo.sendHtml({
@@ -113,7 +110,7 @@ export async function sendWelcome(deps: EmailDeps, input: WelcomeEmailInput): Pr
         quoteText,
         quoteAuthor,
       }),
-      listUnsubscribeUrl: urls.weekly,
+      listUnsubscribeUrl: unsubscribe,
     });
   } catch (err) {
     log.error('welcome_send_failed', { err, userId: input.userId });
@@ -140,7 +137,7 @@ export async function sendDigest(deps: EmailDeps, input: { userId: string; perio
 
   let messageId: string | null;
   try {
-    const [payload, urls, [quoteText, quoteAuthor]] = await Promise.all([
+    const [payload, unsubscribe, [quoteText, quoteAuthor]] = await Promise.all([
       buildDigestPayload(deps.db, {
         userId,
         dates: period.dates,
@@ -148,7 +145,7 @@ export async function sendDigest(deps: EmailDeps, input: { userId: string; perio
         budgetMonth: period.budgetMonth,
         today: await userToday(deps.db, userId),
       }),
-      unsubscribeUrls(deps.config, userId),
+      unsubscribeLink(deps.config, userId, period.kind),
       deps.quote(),
     ]);
     const name = displayName(user.username, user.email);
@@ -174,7 +171,7 @@ export async function sendDigest(deps: EmailDeps, input: { userId: string; perio
       toName: name,
       subject: period.subject,
       html,
-      listUnsubscribeUrl: period.kind === 'weekly' ? urls.weekly : urls.monthly,
+      listUnsubscribeUrl: unsubscribe,
     });
   } catch (err) {
     try {
@@ -199,10 +196,10 @@ export function createEmailService(env: Bindings, db: Db): EmailService {
 }
 
 /**
- * Verify a signed unsubscribe token and switch that digest off. `null` for a bad, expired or
+ * Verify a signed unsubscribe token and switch that digest (or, for an `all` token, every digest) off. `null` for a bad, expired or
  * unverifiable token (including a missing secret: S3, no fallback key).
  */
-export async function unsubscribe(db: Db, config: AppConfig, token: string): Promise<DigestKind | null> {
+export async function unsubscribe(db: Db, config: AppConfig, token: string): Promise<UnsubscribeKind | null> {
   let parsed: Awaited<ReturnType<typeof verifyUnsubscribeToken>>;
   try {
     parsed = await verifyUnsubscribeToken({ secret: config.email.unsubscribeSecret, token });
@@ -214,6 +211,14 @@ export async function unsubscribe(db: Db, config: AppConfig, token: string): Pro
     throw err;
   }
   if (!parsed) return null;
-  await patchSettings(db, parsed.userId, parsed.kind === 'weekly' ? { weekly_email_enabled: false } : { monthly_email_enabled: false });
+  await patchSettings(
+    db,
+    parsed.userId,
+    parsed.kind === 'all'
+      ? { weekly_email_enabled: false, monthly_email_enabled: false }
+      : parsed.kind === 'weekly'
+        ? { weekly_email_enabled: false }
+        : { monthly_email_enabled: false },
+  );
   return parsed.kind;
 }

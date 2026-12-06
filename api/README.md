@@ -15,7 +15,7 @@ TypeScript + [Hono](https://hono.dev) on Cloudflare Workers. The whole backend i
 | Background | Queues `dime-ingest` (+ DLQ `dime-ingest-dlq`) and `dime-email`; crons `*/5 * * * *` (ingest recovery sweep) and `30 2 * * *` (email digest fan-out) |
 | Email | Brevo; images from Workers Static Assets (`public/email`, binding `ASSETS`) |
 | OTA updates | Self-hosted Expo Updates (protocol v1) at `/api/v1/updates/{manifest,assets/:hash}`, public; manifests are signed offline by `frontend/scripts/publish-update.mjs` and stored in R2 under `updates/` (layout in `src/features/updates/storage.ts`); see `../docs/RELEASE.md` |
-| Limits | Rate limits `WRITE_LIMITER`, `AI_LIMITER`; smart placement near D1 |
+| Limits | Rate limits `WRITE_LIMITER`, `AI_LIMITER`, `AUTH_LIMITER`; smart placement near D1 |
 
 ## Local development
 
@@ -62,7 +62,7 @@ src/
     validation.ts   validate(target, schema): zod validator with FastAPI-style 422
     body-limit.ts   limitBody / limitUpload (413)
     cors.ts         CORS only when CORS_ORIGINS is non-empty
-    rate-limit.ts   rateLimit('WRITE_LIMITER' | 'AI_LIMITER')
+    rate-limit.ts   rateLimit('WRITE_LIMITER' | 'AI_LIMITER' | 'AUTH_LIMITER')
   features/<feature>/
     routes.ts       Hono router: parse/validate, call service, shape response
     schemas.ts      zod schemas (request + response) and inferred types

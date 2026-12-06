@@ -1,12 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as z from 'zod';
 
 import worker from '../src/index';
-import { currentUser, requireAuth } from '../src/core/auth';
+import { currentUser, optionalAuth, requireAuth } from '../src/core/auth';
 import { limitBody } from '../src/core/body-limit';
-import { getConfig } from '../src/core/env';
+import { ConfigError, getConfig } from '../src/core/env';
 import { ConflictError, NotFoundError } from '../src/core/errors';
 import { fetchJson } from '../src/core/http';
+import { log } from '../src/core/logging';
 import { rateLimit } from '../src/core/rate-limit';
 import { validate } from '../src/core/validation';
 import { baseEnv, makeEnv, signToken, testApp } from './helpers';
@@ -27,6 +28,8 @@ function appWithTestRoutes() {
     c.json(c.req.valid('json')),
   );
   app.get('/__t/me', requireAuth, (c) => c.json(currentUser(c)));
+  app.get('/__t/optional-me', optionalAuth, (c) => c.json({ id: c.get('user')?.id ?? null }));
+  app.get('/__t/keyed-rate', rateLimit('AUTH_LIMITER', (c) => `key:${c.req.header('x-key') ?? ''}`), (c) => c.json({ ok: true }));
   app.get('/__t/limited-rate', requireAuth, rateLimit('WRITE_LIMITER'), (c) => c.json({ ok: true }));
   return app;
 }
@@ -139,10 +142,10 @@ describe('auth middleware', () => {
     get(appWithTestRoutes(), '/__t/me', token ? { headers: { Authorization: `${scheme} ${token}` } } : undefined);
 
   it('accepts a valid HS256 token and sets the user', async () => {
-    const token = await signToken({ sub: 'user-abc', email: 'a@example.com' });
+    const token = await signToken({ sub: 'user-abc' });
     const res = await me(token);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ id: 'user-abc', email: 'a@example.com' });
+    expect(await res.json()).toEqual({ id: 'user-abc' });
   });
 
   it('is case-insensitive about the Bearer scheme', async () => {
@@ -212,6 +215,23 @@ describe('auth middleware', () => {
   });
 });
 
+describe('optional auth', () => {
+  const optional = (headers?: Record<string, string>, env = baseEnv) => get(appWithTestRoutes(), '/__t/optional-me', { headers }, env);
+
+  it('sets the user for a valid token and ignores a missing, expired or garbage one', async () => {
+    expect(await (await optional({ Authorization: `Bearer ${await signToken({ sub: 'user-abc' })}` })).json()).toEqual({ id: 'user-abc' });
+    expect(await (await optional()).json()).toEqual({ id: null });
+    expect(await (await optional({ Authorization: 'Bearer not-a-jwt' })).json()).toEqual({ id: null });
+    const expired = await signToken({ expiresIn: Math.floor(Date.now() / 1000) - 120 });
+    expect(await (await optional({ Authorization: `Bearer ${expired}` })).json()).toEqual({ id: null });
+  });
+
+  it('still answers 503 when the deployment has no secret', async () => {
+    const res = await optional({ Authorization: `Bearer ${await signToken()}` }, makeEnv({ AUTH_JWT_SECRET: '' }));
+    expect(res.status).toBe(503);
+  });
+});
+
 describe('body limit', () => {
   it('returns 413 when Content-Length exceeds the cap', async () => {
     const res = await get(appWithTestRoutes(), '/__t/limited', { method: 'POST', body: 'x'.repeat(64) });
@@ -260,7 +280,57 @@ describe('rate limit', () => {
   });
 });
 
+describe('log redaction (R-28)', () => {
+  it('never writes an email address or a full user id', () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((line: unknown) => void lines.push(String(line)));
+    try {
+      log.error('send_failed', {
+        err: new Error('Brevo rejected jane.doe+x@example.co.uk'),
+        userId: '11111111-2222-3333-4444-555555555555',
+        user_id: '66666666-2222-3333-4444-555555555555',
+        email: 'jane.doe@example.com',
+        toEmail: 'x@y.org',
+        body: '{"to":"bob@example.com"}',
+        count: 3,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const out = lines.join('\n');
+    expect(out).not.toMatch(/[\w.+-]+@[\w-]+\.[a-z]{2,}/i);
+    expect(out).toContain('[email]');
+    expect(out).not.toContain('11111111-2222-3333-4444-555555555555'.slice(0, 20)); // the ids appear as 8-character prefixes only
+    expect(out).toContain('"userId":"11111111..."');
+    expect(out).toContain('"user_id":"66666666..."');
+    expect(out).toContain('"count":3');
+    expect(out).toContain('"email":"[redacted]"');
+  });
+});
+
+describe('rate limit key', () => {
+  it('uses the caller-supplied key', async () => {
+    const seen: string[] = [];
+    const env = makeEnv();
+    (env as unknown as Record<string, unknown>).AUTH_LIMITER = {
+      limit: ({ key }: { key: string }) => {
+        seen.push(key);
+        return Promise.resolve({ success: key !== 'key:blocked' });
+      },
+    };
+    expect((await get(appWithTestRoutes(), '/__t/keyed-rate', { headers: { 'x-key': 'a' } }, env)).status).toBe(200);
+    expect((await get(appWithTestRoutes(), '/__t/keyed-rate', { headers: { 'x-key': 'blocked' } }, env)).status).toBe(429);
+    expect(seen).toEqual(['key:a', 'key:blocked']);
+  });
+});
+
 describe('config', () => {
+  it('rejects an AUTH_JWT_SECRET shorter than 32 characters (fails closed), accepts a long one or none', () => {
+    expect(() => getConfig(makeEnv({ AUTH_JWT_SECRET: 'x'.repeat(31) }))).toThrow(ConfigError);
+    expect(getConfig(makeEnv({ AUTH_JWT_SECRET: 'x'.repeat(32) })).auth.jwtSecret).toBe('x'.repeat(32));
+    expect(getConfig(makeEnv({ AUTH_JWT_SECRET: '' })).auth.jwtSecret).toBeUndefined();
+  });
+
   it('applies Python-mirroring defaults', () => {
     const cfg = getConfig(makeEnv({ CORS_ORIGINS: '', MAX_RECEIPT_UPLOAD_BYTES: undefined, SIGNED_URL_TTL_SECONDS: undefined }));
     expect(cfg.corsOrigins).toEqual([]);

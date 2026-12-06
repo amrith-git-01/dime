@@ -1,4 +1,4 @@
-import { first, nowIso, run } from '../../core/db';
+import { first, nowIso } from '../../core/db';
 import type { Db, SqlParam } from '../../core/db';
 import { USER_COLUMNS } from './schemas';
 import type { UserRow } from './schemas';
@@ -6,12 +6,6 @@ import type { UserRow } from './schemas';
 /** `users` access. Always scoped by the JWT user id. */
 export async function fetchById(db: Db, userId: string): Promise<UserRow | null> {
   return first<UserRow>(db, `SELECT ${USER_COLUMNS} FROM users WHERE id = ?`, [userId]);
-}
-
-/** Fetch only `username` (feedback reporter name). */
-export async function fetchUsername(db: Db, userId: string): Promise<string | null> {
-  const row = await first<{ username: string | null }>(db, 'SELECT username FROM users WHERE id = ?', [userId]);
-  return row?.username ?? null;
 }
 
 /** Insert-or-update the profile and return the stored row in one statement. */
@@ -40,6 +34,8 @@ export async function upsertProfile(
   return row;
 }
 
-export async function updateEmailIfRowExists(db: Db, userId: string, email: string): Promise<void> {
-  await run(db, 'UPDATE users SET email = ?, updated_at = ? WHERE id = ?', [email, nowIso(), userId]);
+/** Username and email for a feedback row's reporter columns. */
+export async function fetchReporter(db: Db, userId: string): Promise<{ username: string | null; email: string | null }> {
+  const row = await first<{ username: string | null; email: string | null }>(db, 'SELECT username, email FROM users WHERE id = ?', [userId]);
+  return { username: row?.username ?? null, email: row?.email ?? null };
 }

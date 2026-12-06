@@ -16,8 +16,8 @@ export const mediaRoutes = new Hono<AppBindings>();
 const NOT_FOUND = { detail: 'Not Found' };
 const FORBIDDEN = { detail: 'Invalid or expired link' };
 
-/** Avatar URLs carry `?v=<ms>` (unique per upload), so those responses can be cached forever. */
-const AVATAR_VERSIONED = 'public, max-age=31536000, immutable';
+/** Avatar URLs carry `?v=<ms>` (unique per upload), so those responses never go stale; a week (not a year, R-27) bounds how long a removed avatar lingers in caches. */
+const AVATAR_VERSIONED = 'public, max-age=604800, immutable';
 const AVATAR_UNVERSIONED = 'public, max-age=86400';
 
 function keyOf(c: Context<AppBindings>): string | null {

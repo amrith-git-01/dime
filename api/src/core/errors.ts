@@ -37,8 +37,8 @@ export class BadRequestError extends AppError {
 }
 
 export class UnauthorizedError extends AppError {
-  constructor(detail = 'Not authenticated.') {
-    super(401, detail, { headers: { 'WWW-Authenticate': 'Bearer' } });
+  constructor(detail = 'Not authenticated.', code?: string) {
+    super(401, detail, { headers: { 'WWW-Authenticate': 'Bearer' }, ...(code === undefined ? {} : { code }) });
   }
 }
 

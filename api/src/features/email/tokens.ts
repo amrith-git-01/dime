@@ -7,6 +7,8 @@ import { hmacSha256Hex, safeEqual } from '../../core/crypto';
  */
 
 export type DigestKind = 'weekly' | 'monthly';
+/** What an unsubscribe link switches off: one digest, or `all` of them (the welcome email's header link). */
+export type UnsubscribeKind = DigestKind | 'all';
 
 const MAX_AGE_SECONDS = 90 * 24 * 60 * 60;
 const CLOCK_SKEW_SECONDS = 60;
@@ -26,7 +28,7 @@ function requireSecret(secret: string | undefined | null): string {
 export async function signUnsubscribeToken(input: {
   secret: string | undefined | null;
   userId: string;
-  kind: DigestKind;
+  kind: UnsubscribeKind;
   nowTs?: number;
 }): Promise<string> {
   const secret = requireSecret(input.secret);
@@ -39,12 +41,12 @@ export async function verifyUnsubscribeToken(input: {
   secret: string | undefined | null;
   token: string;
   nowTs?: number;
-}): Promise<{ userId: string; kind: DigestKind } | null> {
+}): Promise<{ userId: string; kind: UnsubscribeKind } | null> {
   const secret = requireSecret(input.secret);
   const parts = input.token.split('|');
   if (parts.length !== 4) return null;
   const [userId = '', kind = '', issuedRaw = '', given = ''] = parts;
-  if (kind !== 'weekly' && kind !== 'monthly') return null;
+  if (kind !== 'weekly' && kind !== 'monthly' && kind !== 'all') return null;
   if (!/^\s*[+-]?\d+\s*$/.test(issuedRaw)) return null;
   const issued = Number(issuedRaw);
   const now = input.nowTs ?? Math.floor(Date.now() / 1000);

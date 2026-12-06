@@ -142,9 +142,9 @@ describe('welcome email', () => {
     // Postcards come from this Worker's static assets by default.
     expect(mail.htmlContent).toContain('https://api.dime.test/email/slide-1.png');
     expect(mail.htmlContent).toContain('https://app.dime.test/open');
-    // The List-Unsubscribe header carries a signed weekly link on the Python path.
+    // The List-Unsubscribe header carries a signed link that switches off every digest (not only the weekly one).
     expect(mail.headers['List-Unsubscribe']).toMatch(/^<https:\/\/api\.dime\.test\/api\/v1\/email\/unsubscribe\?token=/);
-    expect(decodeURIComponent(mail.headers['List-Unsubscribe'] ?? '')).toContain(`${USER_ID}|weekly|`);
+    expect(decodeURIComponent(mail.headers['List-Unsubscribe'] ?? '')).toContain(`${USER_ID}|all|`);
     // Order: the claim exists before the send, and is marked sent afterwards.
     expect(statusDuringSend).toBe('pending');
     expect(await sendRows()).toEqual([

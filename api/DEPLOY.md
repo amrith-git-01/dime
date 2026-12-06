@@ -74,7 +74,7 @@ Secrets are encrypted per Worker. `wrangler secret put` deploys a new version im
 
 | Secret | Required | Notes |
 | --- | --- | --- |
-| `AUTH_JWT_SECRET` | yes | HS256 key that signs the access tokens (`openssl rand -base64 48`). Without it sign-in and every authenticated route answer 503. Rotating it invalidates the current access tokens only; refresh tokens are random values stored hashed in D1, so apps simply refresh and carry on. |
+| `AUTH_JWT_SECRET` | yes | HS256 key that signs the access tokens (`openssl rand -base64 48`). Must be at least 32 characters (a shorter value makes the config invalid and the Worker fails closed). Without it sign-in and every authenticated route answer 503. Rotating it invalidates the current access tokens only; refresh tokens are random values stored hashed in D1, so apps simply refresh and carry on. |
 | `MEDIA_URL_SECRET` | yes | HMAC key of the signed `/media` links for receipts and voice (`openssl rand -base64 48`). Without it those links are `null` and private `/media` reads answer 503. Rotating it invalidates links in flight (6 h). |
 | `DEEPSEEK_API_KEY` | yes | Receipt/voice parsing and the agent. |
 | `AGENT_MEMORY_SECRET` | for agent follow-ups | HMAC key of the agent's conversation-memory token (`openssl rand -base64 32`). Without it the agent works but answers every question without memory ("and July?" does not work). |
@@ -181,7 +181,7 @@ Workers Paid is $5/month and includes a large monthly allowance of requests and 
 - **Billing alert at $5**: Dashboard -> Notifications -> add a usage-based billing notification, so you are emailed before costs grow. Review Billing -> Usage weekly for the first month.
 - **Workers AI** is the only part that can bill for a single misbehaving user: free up to 10,000 neurons/day account-wide, then $0.011 per 1,000. The app stops uploads at `AI_DAILY_NEURON_CAP` (default 8000) and one user at `AI_USER_DAILY_RECEIPTS` / `AI_USER_DAILY_VOICE` (default 10 each). Check the real number in the dashboard (Workers AI -> neurons per day) after the first captures; the per-call estimates in `src/features/ai/neuron-cap.ts` (`ponytail:` comment) are from the published prices and need calibrating.
 - **Optional AI Gateway**: create one (dashboard -> AI -> AI Gateway), set its spend limit, put its id in `AI_GATEWAY_ID` (and the account id in `CF_ACCOUNT_ID` to route DeepSeek too). It is the second guard behind the neuron cap and gives request logs.
-- **Rate limits** (in `wrangler.jsonc`): `WRITE_LIMITER` 60 requests/minute and `AI_LIMITER` 10/minute per user per location.
+- **Rate limits** (in `wrangler.jsonc`): `WRITE_LIMITER` 60 requests/minute and `AI_LIMITER` 10/minute per user per location, and `AUTH_LIMITER` 20/minute for sign-in (per IP) and refresh (per refresh-token hash).
 - **`limits.cpu_ms: 30000`** caps CPU per invocation.
 - Upload caps, the 1 MiB cap on agent bodies (every other JSON body is capped at 64 KB), the 5 questions per user per day, `AGENT_MAX_STEPS` / turn deadline and `AGENT_DAILY_TOKEN_BUDGET` (kill switch `AGENT_ENABLED=false`) bound the DeepSeek spend. DeepSeek (prepaid) and Brevo have their own dashboards.
 - Queues: bounded retries (3) then DLQ, so a poison message cannot loop forever.

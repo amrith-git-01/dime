@@ -22,6 +22,7 @@ const TABLES = [
   'ai_user_usage',
   'ai_usage',
   'auth_sessions',
+  'used_google_tokens',
   'auth_identities',
   'agent_feedback',
   'agent_usage',
@@ -53,11 +54,14 @@ export async function resetDb(): Promise<void> {
   await seedUser(USER_ID);
 }
 
-export async function seedUser(id: string, over: { username?: string | null; email?: string | null; currency?: string; avatar_url?: string | null } = {}) {
+export async function seedUser(
+  id: string,
+  over: { username?: string | null; email?: string | null; currency?: string; avatar_url?: string | null; created_at?: string } = {},
+) {
   const now = nowIso();
   await testDb()
     .prepare('INSERT INTO users (id, username, currency, avatar_url, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, over.username ?? null, over.currency ?? 'INR', over.avatar_url ?? null, over.email ?? null, now, now)
+    .bind(id, over.username ?? null, over.currency ?? 'INR', over.avatar_url ?? null, over.email ?? null, over.created_at ?? now, now)
     .run();
 }
 

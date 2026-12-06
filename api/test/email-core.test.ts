@@ -83,6 +83,13 @@ describe('unsubscribe tokens: compatibility with the Python implementation', () 
     }
   });
 
+  it('an `all` token (welcome email) roundtrips, and is tied to its own kind', async () => {
+    const token = await signUnsubscribeToken({ secret: 's', userId: 'user-1', kind: 'all', nowTs: 1_700_000_000 });
+    expect(token).toMatch(/^user-1\|all\|1700000000\|[0-9a-f]{64}$/);
+    expect(await verifyUnsubscribeToken({ secret: 's', token, nowTs: 1_700_000_060 })).toEqual({ userId: 'user-1', kind: 'all' });
+    expect(await verifyUnsubscribeToken({ secret: 's', token: token.replace('|all|', '|weekly|'), nowTs: 1_700_000_060 })).toBeNull();
+  });
+
   it('expires after 90 days and rejects tokens from the future', async () => {
     const token = await signUnsubscribeToken({ secret: 's', userId: 'u', kind: 'weekly', nowTs: 1_700_000_000 });
     const day = 24 * 60 * 60;
@@ -343,6 +350,7 @@ describe('email HTML (port of test_email_core.py)', () => {
     expect(renderUnsubscribedHtml('weekly')).toContain('Weekly letters are off.');
     expect(renderUnsubscribedHtml('monthly')).toContain('Monthly letters are off.');
     expect(renderUnsubscribedHtml('monthly')).toContain('Settings → Email summaries.');
+    expect(renderUnsubscribedHtml('all')).toContain('Email summaries are off.');
   });
 });
 
