@@ -60,8 +60,11 @@ function CompareBar({
   current: boolean;
 }) {
   const local = useStyles();
+  // Full width, scaled from the left edge: a transform instead of a layout change per frame.
   const fillStyle = useAnimatedStyle(() => ({
-    width: `${easeOut(seg(clock.value, BARS_START, BARS_END)) * share * 100}%`,
+    transform: [
+      { scaleX: easeOut(seg(clock.value, BARS_START, BARS_END)) * share },
+    ],
   }));
   return (
     <View style={local.compareRow}>
@@ -219,8 +222,10 @@ const useStyles = createThemedStyles(({ colors }) => ({
     backgroundColor: colors.surface,
   },
   compareFill: {
+    width: "100%",
     height: COMPARE_BAR_HEIGHT,
     borderRadius: COMPARE_BAR_HEIGHT / 2,
+    transformOrigin: "left",
   },
   fillPast: {
     backgroundColor: colors.accentHeat2,

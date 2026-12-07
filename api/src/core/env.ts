@@ -46,7 +46,8 @@ const int = (fallback: number) => z.coerce.number().int().positive().default(fal
 const num = (fallback: number) => z.coerce.number().positive().default(fallback);
 
 const configSchema = z.object({
-  AUTH_JWT_SECRET: z.string().optional(),
+  // At least 32 characters (HS256 key strength); a shorter secret makes the config invalid, so the Worker fails closed.
+  AUTH_JWT_SECRET: z.string().min(32).optional(),
   GOOGLE_WEB_CLIENT_ID: csv([]),
 
   MEDIA_URL_SECRET: z.string().optional(),

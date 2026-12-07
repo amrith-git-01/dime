@@ -1,8 +1,6 @@
-import { createMMKV } from "react-native-mmkv";
+import { onboardingMmkv as celebrationsMmkv } from "@/lib/onboarding/onboardingMmkv";
 
 /** Device-level, like the Celebrations preference: not wiped on sign-out. */
-const celebrationsMmkv = createMMKV({ id: "dime-onboarding" });
-
 const LAST_CONFETTI_DAY_KEY = "celebrations.last_confetti_day";
 
 /** The local calendar day (`YYYY-MM-DD`) of the last big confetti, if any. */

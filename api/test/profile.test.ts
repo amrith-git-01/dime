@@ -1,12 +1,13 @@
 import { env as workerEnv } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { validateAvatarUrl } from '../src/features/profile-avatar/fetch';
 import { detectImageFormat } from '../src/core/image-format';
+import { getConfig } from '../src/core/env';
 import { USER_ID, call, makeCtx, makeEnv } from './helpers';
 import { oneRow, rowsOf, seedPushToken, seedSettings, seedUser, testDb } from './db';
 import { settingsFromRow } from '../src/features/user-settings/snapshot';
-import { useSupabaseStub } from './supabase-stub';
+import { json, useSupabaseStub } from './supabase-stub';
 
 // Relational data lives in D1; the stub only serves Storage and other outbound HTTP.
 const stub = useSupabaseStub();
@@ -46,11 +47,26 @@ describe('auth on every R1 router', () => {
   });
 });
 
+/** The write limiter is the real (shared, 60 per minute) binding in tests; the many PUTs below must not trip it. */
+const putProfile = (json: unknown) => call('/api/v1/me/profile', { method: 'PUT', json, env: makeEnv({ WRITE_LIMITER: undefined }) });
+
+/** An avatar URL as `POST /profile/avatar` mints it for `userId` on this Worker. */
+const publicBase = () => getConfig(makeEnv()).publicBaseUrl;
+const ownAvatar = (userId = USER_ID, file = 'avatar.png?v=1700000000000') => `${publicBase()}/media/avatars/${userId}/${file}`;
+
+const WELCOME_ENV = {
+  BREVO_API_KEY: 'brevo-key',
+  EMAIL_UNSUBSCRIBE_SECRET: 'unsub-secret-for-tests',
+  EMAIL_FROM: 'Dime <hello@dime.test>',
+  WRITE_LIMITER: undefined,
+};
+const brevoOk = () => json({ messageId: '<m1@brevo>' }, { status: 201 });
+
 describe('GET /me', () => {
-  it('returns the profile with the JWT email and no writes when the email is unchanged', async () => {
+  it('returns the profile with the stored email and no writes', async () => {
     await testDb().prepare("UPDATE users SET username = 'amrith', email = 'a@x.com', updated_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").bind(USER_ID).run();
     const { ctx, flush } = makeCtx();
-    const res = await call('/api/v1/me', { email: 'a@x.com' }, ctx);
+    const res = await call('/api/v1/me', {}, ctx);
     await flush();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ id: USER_ID, email: 'a@x.com', username: 'amrith', avatar_url: null, currency: 'INR' });
@@ -58,48 +74,184 @@ describe('GET /me', () => {
     expect((await oneRow<{ updated_at: string }>('users', 'id = ?', USER_ID))?.updated_at).toBe('2026-01-01T00:00:00.000Z');
   });
 
-  it('missing row: returns bare identity (nulls) and triggers the welcome flow without a write', async () => {
+  it('missing row: returns bare identity (nulls) and writes nothing', async () => {
     await testDb().prepare('DELETE FROM users WHERE id = ?').bind(USER_ID).run();
-    const { ctx, flush } = makeCtx();
-    const res = await call('/api/v1/me', { email: 'a@x.com' }, ctx);
-    await flush();
-    expect(await res.json()).toEqual({ id: USER_ID, email: 'a@x.com', username: null, avatar_url: null, currency: null });
+    const res = await call('/api/v1/me');
+    expect(await res.json()).toEqual({ id: USER_ID, email: null, username: null, avatar_url: null, currency: null });
     expect(await rowsOf('users')).toHaveLength(0);
   });
 
-  it('changed email is persisted in the background (after the response)', async () => {
-    await testDb().prepare("UPDATE users SET username = 'u', email = 'old@x.com' WHERE id = ?").bind(USER_ID).run();
+  it('a not yet onboarded account answers null profile fields but still reports its email', async () => {
+    await testDb().prepare("UPDATE users SET email = 'new@x.com' WHERE id = ?").bind(USER_ID).run();
+    expect(await (await call('/api/v1/me')).json()).toEqual({ id: USER_ID, email: 'new@x.com', username: null, avatar_url: null, currency: null });
+  });
+
+  it('R-03: never sends the welcome email, whatever the account state', async () => {
+    await testDb().prepare("UPDATE users SET email = 'new@x.com' WHERE id = ?").bind(USER_ID).run();
+    stub.on('POST', '/v3/smtp/email', brevoOk);
     const { ctx, flush } = makeCtx();
-    await call('/api/v1/me', { email: 'new@x.com' }, ctx);
+    await call('/api/v1/me', { env: makeEnv(WELCOME_ENV) }, ctx);
     await flush();
-    expect((await oneRow<{ email: string }>('users', 'id = ?', USER_ID))?.email).toBe('new@x.com');
+    expect(stub.find('POST', '/v3/smtp/email')).toHaveLength(0);
+    expect(await rowsOf('email_sends')).toHaveLength(0);
   });
 });
 
 describe('PUT /me/profile', () => {
   it('upserts trimmed values and returns the stored row in one request', async () => {
-    const res = await call('/api/v1/me/profile', { method: 'PUT', json: { username: '  amrith ', currency: ' USD ' }, email: 'a@x.com' });
+    await testDb().prepare("UPDATE users SET email = 'a@x.com' WHERE id = ?").bind(USER_ID).run();
+    const res = await putProfile({ username: '  amrith ', currency: ' USD ' });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ username: 'amrith', currency: 'USD', email: 'a@x.com' });
     expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'amrith', currency: 'USD', avatar_url: null });
   });
 
   it('keeps the stored avatar when none is sent, and creates the row for a new user', async () => {
-    await testDb().prepare("UPDATE users SET avatar_url = 'https://img/x.png' WHERE id = ?").bind(USER_ID).run();
-    await call('/api/v1/me/profile', { method: 'PUT', json: { username: 'amrith' } });
-    expect((await oneRow<{ avatar_url: string }>('users', 'id = ?', USER_ID))?.avatar_url).toBe('https://img/x.png');
-    await call('/api/v1/me/profile', { method: 'PUT', json: { username: 'amrith', avatar_url: ' https://img/y.png ' } });
-    expect((await oneRow<{ avatar_url: string }>('users', 'id = ?', USER_ID))?.avatar_url).toBe('https://img/y.png');
+    await testDb().prepare('UPDATE users SET avatar_url = ? WHERE id = ?').bind(ownAvatar(USER_ID, 'avatar.png?v=1'), USER_ID).run();
+    await putProfile({ username: 'amrith' });
+    expect((await oneRow<{ avatar_url: string }>('users', 'id = ?', USER_ID))?.avatar_url).toBe(ownAvatar(USER_ID, 'avatar.png?v=1'));
+    await putProfile({ username: 'amrith', avatar_url: ` ${ownAvatar(USER_ID, 'avatar.webp?v=2')} ` });
+    expect((await oneRow<{ avatar_url: string }>('users', 'id = ?', USER_ID))?.avatar_url).toBe(ownAvatar(USER_ID, 'avatar.webp?v=2'));
     await testDb().prepare('DELETE FROM users').run();
-    const created = await call('/api/v1/me/profile', { method: 'PUT', json: { username: 'newbie' } });
+    const created = await putProfile({ username: 'newbie' });
     expect(await created.json()).toMatchObject({ username: 'newbie', currency: 'INR' });
   });
 
   it('422s with a FastAPI shape for a short username', async () => {
-    const res = await call('/api/v1/me/profile', { method: 'PUT', json: { username: 'ab' } });
+    const res = await putProfile({ username: 'ab' });
     expect(res.status).toBe(422);
     expect(await res.json()).toEqual({
       detail: [{ type: 'string_too_short', loc: ['body', 'username'], msg: 'String should have at least 3 characters' }],
+    });
+  });
+
+  describe('username (R-19)', () => {
+    it.each(['amrith_01', 'ABC', 'a'.repeat(20), '___'])('accepts %s', async (username) => {
+      expect((await putProfile({ username })).status).toBe(200);
+    });
+
+    it.each([
+      ['a space', 'am rith'],
+      ['an emoji', 'amrith\u{1F600}'],
+      ['a control character', 'amr\u0007ith'],
+      ['a newline', 'amr\nith'],
+      ['a dash', 'am-rith'],
+      ['a dot', 'amrith.x'],
+      ['non-ASCII letters', 'amrithé'],
+      ['21 characters', 'a'.repeat(21)],
+    ])('rejects %s with the validation error shape and stores nothing', async (_name, username) => {
+      const res = await putProfile({ username });
+      expect(res.status).toBe(422);
+      // Length comes from the schema (FastAPI list), the charset from the service (a string naming the field).
+      expect(JSON.stringify(await res.json()).toLowerCase()).toContain('username');
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: null });
+    });
+
+    it('an older stored name that breaks the rules does not block other edits', async () => {
+      await testDb().prepare("UPDATE users SET username = 'old name' WHERE id = ?").bind(USER_ID).run();
+      expect((await putProfile({ username: 'old name', currency: 'USD' })).status).toBe(200);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'old name', currency: 'USD' });
+      expect((await putProfile({ username: 'new name' })).status).toBe(422);
+    });
+
+    it('trims surrounding whitespace before checking', async () => {
+      const res = await putProfile({ username: '  amrith_01  ' });
+      expect(res.status).toBe(200);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'amrith_01' });
+    });
+  });
+
+  describe('avatar_url (R-19)', () => {
+    const put = (avatar_url: string | null) => putProfile({ username: 'amrith', avatar_url });
+
+    it("accepts this user's own /media/avatars/<id>/ URL, with or without the cache-busting query", async () => {
+      expect((await put(ownAvatar())).status).toBe(200);
+      expect((await put(ownAvatar(USER_ID, 'avatar.jpg'))).status).toBe(200);
+    });
+
+    it('accepts null (keeps the stored value)', async () => {
+      expect((await put(null)).status).toBe(200);
+    });
+
+    it.each([
+      ['another host', () => `https://evil.example.com/media/avatars/${USER_ID}/avatar.png`],
+      ['a look-alike host', () => `${publicBase()}.evil.com/media/avatars/${USER_ID}/avatar.png`],
+      ["another user's avatar", () => ownAvatar('22222222-2222-2222-2222-222222222222')],
+      ["a prefix of this user's id", () => ownAvatar(USER_ID.slice(0, 20))],
+      ['a private media path', () => `${publicBase()}/media/receipts/${USER_ID}/x.jpg`],
+      ['path traversal into another user', () => `${publicBase()}/media/avatars/${USER_ID}/../22222222-2222-2222-2222-222222222222/avatar.png`],
+      ['encoded traversal', () => `${publicBase()}/media/avatars/${USER_ID}/%2e%2e/22222222-2222-2222-2222-222222222222/a.png`],
+      ['embedded credentials', () => ownAvatar().replace('://', '://user:pw@')],
+      ['no file under the folder', () => `${publicBase()}/media/avatars/${USER_ID}/`],
+      ['a data: URL', () => 'data:image/png;base64,AAAA'],
+      ['a javascript: URL', () => 'javascript:alert(1)'],
+      ['a file: URL', () => 'file:///etc/passwd'],
+      ['a DiceBear URL', () => 'https://api.dicebear.com/7.x/adventurer-neutral/png?seed=abc'],
+      ['not a URL', () => 'amrith.png'],
+    ])('rejects %s with 422 and stores nothing', async (_name, url) => {
+      const res = await put(url());
+      expect(res.status).toBe(422);
+      expect(await res.json()).toEqual({ detail: expect.any(String) as unknown });
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: null, avatar_url: null });
+    });
+
+    it('re-sending the stored avatar is accepted even if it predates the rule (e.g. another origin)', async () => {
+      const legacy = 'https://old-origin.example.com/media/avatars/x/avatar.png';
+      await testDb().prepare("UPDATE users SET username = 'amrith', avatar_url = ? WHERE id = ?").bind(legacy, USER_ID).run();
+      expect((await putProfile({ username: 'amrith_2', avatar_url: legacy })).status).toBe(200);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'amrith_2', avatar_url: legacy });
+    });
+  });
+
+  describe('welcome email (R-03)', () => {
+    beforeEach(async () => {
+      await testDb().prepare("UPDATE users SET email = 'new@x.com' WHERE id = ?").bind(USER_ID).run();
+    });
+
+    const save = async (username = 'amrith', brevo: () => Response = brevoOk) => {
+      stub.on('POST', '/v3/smtp/email', brevo);
+      const { ctx, flush } = makeCtx();
+      const res = await call('/api/v1/me/profile', { method: 'PUT', json: { username }, env: makeEnv(WELCOME_ENV) }, ctx);
+      await flush();
+      return res;
+    };
+
+    it('is sent once, in the background, when profile setup is first completed', async () => {
+      const res = await save();
+      expect(res.status).toBe(200);
+      const mail = stub.last('POST', '/v3/smtp/email').body as { to: { email: string; name: string }[] };
+      expect(mail.to).toEqual([{ email: 'new@x.com', name: 'amrith' }]);
+      expect(await rowsOf('email_sends')).toEqual([expect.objectContaining({ kind: 'welcome', period_key: 'once', user_id: USER_ID, status: 'sent' })]);
+    });
+
+    it('is not sent again when the profile is saved again (even with the claim row gone)', async () => {
+      await save();
+      await testDb().prepare('DELETE FROM email_sends').run();
+      await save('amrith2');
+      expect(stub.find('POST', '/v3/smtp/email')).toHaveLength(1);
+    });
+
+    it('is not sent for an account that was already onboarded before this change', async () => {
+      await testDb().prepare("UPDATE users SET username = 'olduser' WHERE id = ?").bind(USER_ID).run();
+      await save('olduser');
+      expect(stub.find('POST', '/v3/smtp/email')).toHaveLength(0);
+    });
+
+    it('is not sent when the save is rejected', async () => {
+      await save('no spaces allowed');
+      expect(stub.find('POST', '/v3/smtp/email')).toHaveLength(0);
+    });
+
+    it('a failing send does not fail the save, and the claim is released for a retry', async () => {
+      const res = await save('amrith', () => new Response('nope', { status: 500 }));
+      expect(res.status).toBe(200);
+      expect(await rowsOf('email_sends')).toHaveLength(0);
+    });
+
+    it('needs an address: an account without one just saves', async () => {
+      await testDb().prepare('UPDATE users SET email = NULL WHERE id = ?').bind(USER_ID).run();
+      expect((await save()).status).toBe(200);
+      expect(stub.find('POST', '/v3/smtp/email')).toHaveLength(0);
     });
   });
 });
@@ -110,7 +262,7 @@ describe('/me/settings', () => {
     budget_category_alerts_enabled: true, budget_monthly_warn_pct: 80,
     budget_category_warn_pct: 80, auto_capture_alerts_enabled: true, capture_failed_alerts_enabled: true,
     device_notifications_enabled: true, daily_expense_reminder_enabled: true, daily_expense_reminder_time: '20:00',
-    weekly_email_enabled: true, monthly_email_enabled: true,
+    weekly_email_enabled: false, monthly_email_enabled: false,
     // Broke Report: push + inbox alert when a month's report is ready, and the tone of its copy (read by the app).
     report_alerts_enabled: true, report_roast_level: 'spicy',
     // Removed daily-budget keys, still answered as 'off' for installed 1.0.0 builds.
@@ -124,6 +276,18 @@ describe('/me/settings', () => {
     // Count ATM cash withdrawals as spend (default: they are transfers).
     count_cash_withdrawals_as_spend: false,
   };
+
+  it('R-04: digest emails are off for a new user, stored explicitly (the column default is left alone)', async () => {
+    await call('/api/v1/me/settings');
+    expect(await oneRow('user_settings', 'user_id = ?', USER_ID)).toMatchObject({ weekly_email_enabled: 0, monthly_email_enabled: 0 });
+  });
+
+  it('R-04: existing rows are not touched, and a user can switch a digest off again', async () => {
+    await seedSettings({ weekly_email_enabled: 1, monthly_email_enabled: 1 });
+    expect(await (await call('/api/v1/me/settings')).json()).toMatchObject({ weekly_email_enabled: true, monthly_email_enabled: true });
+    const off = await call('/api/v1/me/settings', { method: 'PATCH', json: { weekly_email_enabled: false }, env: makeEnv({ WRITE_LIMITER: undefined }) });
+    expect(await off.json()).toMatchObject({ weekly_email_enabled: false, monthly_email_enabled: true });
+  });
 
   it('GET creates defaults when the row is missing', async () => {
     const res = await call('/api/v1/me/settings');
@@ -140,7 +304,7 @@ describe('/me/settings', () => {
       method: 'PATCH',
       json: { budget_alerts_enabled: false, budget_monthly_warn_pct: 70, weekly_email_enabled: null },
     });
-    expect(await res.json()).toEqual({ ...full, budget_monthly_warn_pct: 70, budget_alerts_enabled: false, weekly_email_enabled: false });
+    expect(await res.json()).toEqual({ ...full, budget_monthly_warn_pct: 70, budget_alerts_enabled: false, weekly_email_enabled: false, monthly_email_enabled: true }); // a seeded (existing) row keeps the column default: monthly on
     // null = unchanged: the stored weekly flag stays off.
     expect(await oneRow('user_settings', 'user_id = ?', USER_ID)).toMatchObject({ weekly_email_enabled: 0, budget_alerts_enabled: 0, budget_monthly_warn_pct: 70 });
   });
@@ -369,8 +533,8 @@ describe('/me/settings', () => {
 
 describe('POST /feedback', () => {
   it('inserts trimmed message with reporter fields and returns 201 {id}', async () => {
-    await testDb().prepare("UPDATE users SET username = ' amrith ' WHERE id = ?").bind(USER_ID).run();
-    const res = await call('/api/v1/feedback', { method: 'POST', json: { type: 'bug', message: '  hello world  ' }, email: 'a@x.com' });
+    await testDb().prepare("UPDATE users SET username = ' amrith ', email = 'a@x.com' WHERE id = ?").bind(USER_ID).run();
+    const res = await call('/api/v1/feedback', { method: 'POST', json: { type: 'bug', message: '  hello world  ' } });
     expect(res.status).toBe(201);
     const { id } = await res.json<{ id: string }>();
     expect(id).toMatch(/^[0-9a-f-]{36}$/);

@@ -147,6 +147,7 @@ export type MainStackParamList = {
 
 export type RootStackParamList = {
   Bootstrapping: undefined;
+  BootstrapRetry: undefined;
   Auth: undefined;
   ProfileSetup: undefined;
   Main: NavigatorScreenParams<MainStackParamList>;

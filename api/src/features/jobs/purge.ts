@@ -1,5 +1,5 @@
 import { log } from '../../core/logging';
-import { run } from '../../core/db';
+import { all, batch, run, stmt } from '../../core/db';
 import type { Db, SqlParam } from '../../core/db';
 import type { MediaStore } from '../media/storage';
 import { storedMediaKey } from '../media/refs';
@@ -32,6 +32,8 @@ function tableRules(nowMs: number): TableRule[] {
     { table: 'ai_user_usage', where: 'day < ?', params: [usageDay] },
     { table: 'agent_usage', where: 'day < ?', params: [usageDay] },
     { table: 'notifications', where: 'deleted_at IS NOT NULL AND deleted_at < ?', params: [iso(NOTIFICATION_RETENTION_DAYS)] },
+    // One-time-use records of Google ID tokens (R-22): an expired token is refused anyway, so its record can go.
+    { table: 'used_google_tokens', where: 'expires_at < ?', params: [iso(0)] },
   ];
 }
 
@@ -104,4 +106,103 @@ export async function purgeStrandedCaptureMedia(db: Db, storage: MediaStore, now
   }
   if (removed > 0) log.info('stranded_media_purged', { removed });
   return removed;
+}
+
+// --- Abandoned sign-ups (R-26) -----------------------------------------------------------------------------------------
+
+/** A user who never finished profile setup is purged once their account is this old (and has had no sign-in activity for as long). */
+const ABANDONED_ACCOUNT_DAYS = 30;
+/** Accounts removed per hourly run: each costs an R2 list and a D1 batch. */
+const ABANDONED_BATCH = 50;
+
+/**
+ * Tables whose rows mean "this person used the app". An account with a row in ANY of them is never purged. Deliberately wider
+ * than "money data": a notification, a job, a usage counter or a feedback note all say the account is real. The list is
+ * everything that references `users` except the sign-in plumbing in `ABANDONED_PLUMBING`.
+ */
+const ABANDONED_DATA_TABLES = [
+  'transactions',
+  'budgets',
+  'category_budgets',
+  'categories',
+  'recurring_items',
+  'recurring_skips',
+  'reminders',
+  'reminder_payments',
+  'notifications',
+  'jobs',
+  'monthly_reports',
+  'budget_history',
+  'budget_alert_marks',
+  'transaction_offsets',
+  'agent_usage',
+  'agent_feedback',
+  'ai_user_usage',
+  'user_feedback',
+] as const;
+
+/** Rows created just by signing in and opening the app; they go with the account. (`ON DELETE CASCADE` would remove them too; this is explicit and independent of the foreign-key pragma.) */
+const ABANDONED_PLUMBING = ['auth_sessions', 'auth_identities', 'user_settings', 'user_push_tokens', 'email_sends'] as const;
+
+/**
+ * `WHERE` for `users u`: never onboarded (`username IS NULL`), created before the cutoff, no sign-in or refresh in the window, never
+ * asked the agent anything, and no row in any data table. Two params, both the cutoff ISO time.
+ */
+const ABANDONED_WHERE = `u.username IS NULL
+  AND u.created_at < ?
+  AND u.first_agent_question_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM auth_sessions s WHERE s.user_id = u.id AND s.created_at >= ?)
+  ${ABANDONED_DATA_TABLES.map((t) => `AND NOT EXISTS (SELECT 1 FROM ${t} d WHERE d.user_id = u.id)`).join('\n  ')}`;
+
+/**
+ * Hourly: delete users who signed in with Google but never finished profile setup, 30 days after they were created, together
+ * with their sign-in rows and any avatar object in R2. Conservative on purpose: see `ABANDONED_WHERE` (an onboarded user, or one
+ * with any data, activity or recent session, is never touched). Each delete re-checks the rule, so a user who onboards between the
+ * select and the delete survives. R2 avatar objects are removed after the user row is gone (a failure there only leaves orphaned objects). Never throws; returns
+ * the accounts removed.
+ */
+export async function purgeAbandonedAccounts(db: Db, storage: MediaStore, nowMs: number = Date.now()): Promise<number> {
+  const cutoff = new Date(nowMs - ABANDONED_ACCOUNT_DAYS * DAY_MS).toISOString();
+  let removed = 0;
+  try {
+    const rows = await all<{ id: string }>(db, `SELECT u.id AS id FROM users u WHERE ${ABANDONED_WHERE} ORDER BY u.created_at LIMIT ?`, [
+      cutoff,
+      cutoff,
+      ABANDONED_BATCH,
+    ]);
+    for (const { id } of rows) {
+      try {
+        const guard = `EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND ${ABANDONED_WHERE})`;
+        const params = [id, id, cutoff, cutoff];
+        const results = await batch<{ id: string }>(db, [
+          ...ABANDONED_PLUMBING.map((table) => stmt(db, `DELETE FROM ${table} WHERE user_id = ? AND ${guard}`, params)),
+          stmt(db, `DELETE FROM users WHERE id = ? AND ${guard} RETURNING id`, params),
+        ]);
+        const deleted = results[results.length - 1]?.length ?? 0;
+        // R2 only after the guarded delete went through, so a user who onboarded meanwhile keeps their avatar.
+        // A failure here leaves orphaned objects under avatars/<id>/, never a user without their picture.
+        if (deleted > 0) {
+          removed += deleted;
+          await deleteAvatarObjects(storage, id).catch((err: unknown) => log.warn('abandoned_avatar_delete_failed', { err: String(err) }));
+        }
+      } catch (err) {
+        log.warn('abandoned_account_purge_failed', { err: String(err) });
+      }
+    }
+  } catch (err) {
+    log.warn('abandoned_accounts_purge_failed', { removed, err: String(err) });
+  }
+  if (removed > 0) log.info('abandoned_accounts_purged', { removed });
+  return removed;
+}
+
+/** Every object under `avatars/<userId>/` (the only objects a never-onboarded account can own). */
+async function deleteAvatarObjects(storage: MediaStore, userId: string): Promise<void> {
+  const prefix = `avatars/${userId}/`;
+  let cursor: string | undefined;
+  do {
+    const page = await storage.bucket.list({ prefix, ...(cursor ? { cursor } : {}) });
+    if (page.objects.length > 0) await storage.bucket.delete(page.objects.map((o) => o.key));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
 }

@@ -3,6 +3,8 @@ import {
   Bell,
   BookOpen,
   Compass,
+  FileText,
+  Lock,
   Mail,
   MessageSquareText,
   Shield,
@@ -134,7 +136,25 @@ export default function SettingsScreen() {
             label="Send feedback"
             subtitle="Bugs, ideas, and enhancements"
             onPress={() => openDestination("SettingsFeedback")}
+            showSeparator={model.showLegal}
           />
+          {model.showLegal ? (
+            <>
+              <SettingsNavRow
+                icon={FileText}
+                label="Terms"
+                subtitle="The rules for using Dime"
+                onPress={model.openTerms}
+                showSeparator
+              />
+              <SettingsNavRow
+                icon={Lock}
+                label="Privacy Policy"
+                subtitle="What we collect and why"
+                onPress={model.openPrivacy}
+              />
+            </>
+          ) : null}
         </View>
       </SettingsSection>
 

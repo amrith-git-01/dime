@@ -213,12 +213,12 @@ function AppContent() {
 
   useEffect(() => {
     if (fontError) {
+      reportError(fontError, "App useFonts failed");
       void SplashScreen.hideAsync();
     }
   }, [fontError]);
 
   if (fontError) {
-    reportError(fontError, "App useFonts failed");
     return (
       <GestureHandlerRootView style={styles.root}>
         <SafeAreaProvider>

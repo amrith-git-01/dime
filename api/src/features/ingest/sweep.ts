@@ -2,7 +2,7 @@ import type { Bindings } from '../../core/env';
 import { log } from '../../core/logging';
 import type { Db } from '../../core/db';
 import * as jobs from '../jobs/repository';
-import { isPurgeSlot, purgeOldJobs } from '../jobs/purge';
+import { isPurgeSlot, purgeAbandonedAccounts, purgeOldJobs } from '../jobs/purge';
 import { mediaStore } from '../media/storage';
 import { purgeDeletedTransactions } from '../transactions/purge';
 import { enqueueJobs } from './queue';
@@ -65,7 +65,7 @@ export async function sweepJobs(db: Db, queue: Queue, nowMs: number = Date.now()
 
 /**
  * Scheduled entry point: uses the D1 binding. The first run of each hour also purges old job rows and transactions deleted more
- * than 30 days ago (with their R2 media), after the recovery pass so a purge failure never delays recovery.
+ * than 30 days ago (with their R2 media), and never-onboarded accounts older than 30 days, after the recovery pass so a purge failure never delays recovery.
  */
 export async function runSweep(env: Bindings, scheduledTimeMs: number = Date.now()): Promise<SweepResult> {
   const db = env.DB;
@@ -74,6 +74,7 @@ export async function runSweep(env: Bindings, scheduledTimeMs: number = Date.now
     const storage = mediaStore(env);
     await purgeOldJobs(db, scheduledTimeMs, storage);
     await purgeDeletedTransactions(db, storage, scheduledTimeMs);
+    await purgeAbandonedAccounts(db, storage, scheduledTimeMs);
   }
   return result;
 }

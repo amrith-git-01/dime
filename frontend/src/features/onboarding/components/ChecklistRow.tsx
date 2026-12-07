@@ -76,11 +76,11 @@ export const ChecklistRow = memo(function ChecklistRow({
         />
       </View>
       <View style={styles.text}>
-        <Text style={[styles.label, done && styles.labelDone]} numberOfLines={2}>
+        <Text style={[styles.label, done && styles.labelDone]} numberOfLines={3}>
           {label}
         </Text>
         {done ? null : (
-          <Text style={styles.hint} numberOfLines={1}>
+          <Text style={styles.hint} numberOfLines={2}>
             {CHECKLIST_ITEM_HINTS[id]}
           </Text>
         )}

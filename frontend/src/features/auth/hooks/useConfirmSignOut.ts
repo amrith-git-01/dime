@@ -1,8 +1,6 @@
 import { useCallback, useState } from "react";
-import { Alert } from "react-native";
 
 import { useSignOut } from "./useSignOut";
-import { reportError } from "@/lib/reportError";
 import { useOutboxStore } from "@/stores/outboxStore";
 
 type SignOutConfirmModalProps = {
@@ -28,17 +26,11 @@ export function useConfirmSignOut() {
   const { signOut, loading } = useSignOut();
   const [visible, setVisible] = useState(false);
 
+  // `signOut` never throws: a failing server call is reported inside it and the local sign-out
+  // still completes.
   const performLogout = useCallback(async () => {
-    try {
-      await signOut();
-      setVisible(false);
-    } catch (e) {
-      reportError(e, "auth logout failed");
-      Alert.alert(
-        "Couldn't sign out",
-        e instanceof Error ? e.message : "Try again.",
-      );
-    }
+    await signOut();
+    setVisible(false);
   }, [signOut]);
 
   const confirmSignOut = useCallback(() => {

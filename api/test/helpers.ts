@@ -16,7 +16,6 @@ const ISSUER = 'dime-api';
 
 export interface TokenOptions {
   sub?: string | null;
-  email?: string;
   aud?: string;
   iss?: string;
   expiresIn?: string | number;
@@ -25,7 +24,8 @@ export interface TokenOptions {
 }
 
 export async function signToken(opts: TokenOptions = {}): Promise<string> {
-  const jwt = new SignJWT({ ...(opts.email ? { email: opts.email } : {}) })
+  // Like the real access token: no email claim.
+  const jwt = new SignJWT({})
     .setProtectedHeader({ alg: opts.alg ?? 'HS256' })
     .setAudience(opts.aud ?? 'authenticated')
     .setIssuer(opts.iss ?? ISSUER)
@@ -47,7 +47,6 @@ export interface CallOptions {
   headers?: Record<string, string>;
   /** `false` = no Authorization header. Default: a valid token for `USER_ID`. */
   token?: string | false;
-  email?: string;
   env?: Bindings;
 }
 
@@ -66,7 +65,7 @@ export function makeCtx() {
 export async function call(path: string, opts: CallOptions = {}, ctx?: ExecutionContext): Promise<Response> {
   const headers: Record<string, string> = { ...opts.headers };
   if (opts.token !== false) {
-    headers['Authorization'] = `Bearer ${opts.token ?? (await signToken({ sub: USER_ID, email: opts.email }))}`;
+    headers['Authorization'] = `Bearer ${opts.token ?? (await signToken({ sub: USER_ID }))}`;
   }
   let body = opts.body;
   if (opts.json !== undefined) {

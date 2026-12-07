@@ -1,16 +1,14 @@
-import { Image } from "expo-image";
 import { Bell, CircleQuestionMark, Settings } from "lucide-react-native";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 import {
-  ActivityIndicator,
   LayoutChangeEvent,
   Pressable,
-  StyleSheet,
   Text,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AvatarImage } from "@/components/profile/AvatarImage";
 import { fontFamilies } from "@/constants/fonts";
 import { radius } from "@/constants/radius";
 import { spacing } from "@/constants/spacing";
@@ -50,8 +48,6 @@ export function AppHeader({
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { displayName, avatarUrl, loading, fetchError } = useUserProfile();
-  const [imgLoading, setImgLoading] = useState(true);
-  const [imgError, setImgError] = useState(false);
   const notifiedRef = useRef(false);
   const settingsTourTarget = useTourTarget(tourTargetIds.headerSettings);
   // The guided tours measure the header to know where the scrollable area starts.
@@ -79,31 +75,13 @@ export function AppHeader({
         {loading ? (
           <View style={styles.avatarSkeleton} />
         ) : (
-          <View style={styles.avatar}>
-            <Image
-              source={{ uri: avatarUrl }}
-              style={styles.avatarImg}
-              accessibilityLabel="Profile avatar"
-              cachePolicy="memory-disk"
-              onLoadStart={() => {
-                setImgLoading(true);
-                setImgError(false);
-              }}
-              onLoad={() => setImgLoading(false)}
-              onError={() => {
-                setImgLoading(false);
-                setImgError(true);
-              }}
-            />
-            {imgLoading && (
-              <View style={styles.avatarOverlay}>
-                <ActivityIndicator size="small" color={colors.inkFaint} />
-              </View>
-            )}
-            {imgError && (
-              <View style={[styles.avatarOverlay, styles.avatarError]} />
-            )}
-          </View>
+          <AvatarImage
+            uri={avatarUrl}
+            name={displayName}
+            size={AVATAR_SIZE}
+            accessibilityLabel="Profile avatar"
+            style={styles.avatar}
+          />
         )}
 
         {/* Greeting + name */}
@@ -195,25 +173,7 @@ const useStyles = createThemedStyles(({ colors, shadows }) => ({
     minHeight: 48,
   },
   avatar: {
-    width: AVATAR_SIZE,
-    height: AVATAR_SIZE,
-    borderRadius: AVATAR_SIZE / 2,
-    overflow: "hidden",
-    backgroundColor: colors.skeleton.surface,
     ...shadows.card,
-  },
-  avatarImg: {
-    width: "100%",
-    height: "100%",
-  },
-  avatarOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.overlays.avatarFallback,
-  },
-  avatarError: {
-    backgroundColor: colors.overlays.avatarError,
   },
   avatarSkeleton: {
     width: AVATAR_SIZE,

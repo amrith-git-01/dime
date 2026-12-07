@@ -12,6 +12,7 @@ import {
 
 import { spacing } from "@/constants";
 import { AppTextInput } from "../AppTextInput/AppTextInput";
+import { FormError } from "../FormError/FormError";
 import { useFormStyles } from "@/constants/formStyles";
 import { useTheme } from "@/theme";
 
@@ -43,6 +44,9 @@ export function TextField({
   onBlur,
   multiline,
   minInputHeight,
+  accessibilityLabel,
+  accessibilityHint,
+  placeholder,
   ...rest
 }: TextFieldProps) {
   const { colors } = useTheme();
@@ -55,6 +59,10 @@ export function TextField({
   const showClearButton = showClear && hasValue && editable !== false;
   const isMultiline = Boolean(multiline);
   const textareaMinHeight = minInputHeight ?? (isMultiline ? 132 : undefined);
+  const errorText =
+    typeof errorMessage === "string" && errorMessage.length > 0
+      ? errorMessage
+      : null;
   return (
     <View>
       {!hideLabel ? (
@@ -90,6 +98,11 @@ export function TextField({
           value={value}
           onChangeText={onChangeText}
           editable={editable}
+          // The visible label is a sibling Text, so the input needs its own name (TalkBack would
+          // read "Edit box"); an error rides along as the hint.
+          accessibilityLabel={accessibilityLabel ?? label}
+          accessibilityHint={errorText ?? accessibilityHint}
+          placeholder={placeholder}
           secureTextEntry={effectiveSecure}
           multiline={multiline}
           onFocus={(e) => {
@@ -137,9 +150,7 @@ export function TextField({
           </Pressable>
         ) : null}
       </View>
-      {typeof errorMessage === "string" && errorMessage.length > 0 ? (
-        <Text style={formStyles.fieldError}>{errorMessage}</Text>
-      ) : null}
+      <FormError message={errorText} />
     </View>
   );
 }

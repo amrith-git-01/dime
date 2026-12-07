@@ -14,6 +14,8 @@ import { SettingsFormCard } from "./SettingsFormCard";
 
 export type SettingsAccountEditorProps = {
   previewAvatarUrl: string;
+  /** Whose avatar it is (the initials show when there is no picture). */
+  avatarName: string;
   username: string;
   email: string;
   onUsernameChange: (text: string) => void;
@@ -27,6 +29,7 @@ export type SettingsAccountEditorProps = {
 
 export const SettingsAccountEditor = memo(function SettingsAccountEditor({
   previewAvatarUrl,
+  avatarName,
   username,
   email,
   onUsernameChange,
@@ -43,6 +46,7 @@ export const SettingsAccountEditor = memo(function SettingsAccountEditor({
         <View style={styles.headerInner}>
           <ProfileAvatarEditor
             avatarUrl={previewAvatarUrl}
+            name={avatarName}
             avatarSize={SETTINGS_ACCOUNT_AVATAR_SIZE}
             refreshFabSize={SETTINGS_ACCOUNT_REFRESH_FAB_SIZE}
             refreshIconSize={SETTINGS_ACCOUNT_REFRESH_ICON_SIZE}

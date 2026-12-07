@@ -48,6 +48,7 @@ export const SHADOWED_TABLES = [
   'agent_feedback',
   'auth_identities',
   'auth_sessions',
+  'used_google_tokens',
   'ai_usage',
   'ai_user_usage',
   'd1_migrations',

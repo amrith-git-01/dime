@@ -78,6 +78,31 @@ describe("palettes", () => {
     }
   });
 
+  it("keeps the light danger text at 4.5:1 on the page, cards and its own tint", () => {
+    const { danger, paper, surface } = lightColors;
+    expect(contrastRatio(danger, paper)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(danger, surface)).toBeGreaterThanOrEqual(4.5);
+    // dangerTint is danger at 8% alpha: composite it over the page by hand.
+    const channel = (hex: string, index: number) =>
+      parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16);
+    const tinted = `#${[0, 1, 2]
+      .map((i) =>
+        Math.round(channel(danger, i) * 0.08 + channel(paper, i) * 0.92)
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")}`;
+    expect(contrastRatio(danger, tinted)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(lightColors.onDanger, danger)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps the checklist's open ring (inkSoft) at 3:1 for UI parts in both schemes", () => {
+    expect(contrastRatio(lightColors.inkSoft, lightColors.surface)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(lightColors.inkSoft, lightColors.paper)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(darkColors.inkSoft, darkColors.surface)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(darkColors.inkSoft, darkColors.paper)).toBeGreaterThanOrEqual(3);
+  });
+
   it("draws the dark page darker than cards, cards darker than sunken fills", () => {
     const luminance = (hex: string) => contrastRatio(hex, "#000000");
     expect(luminance(darkColors.paper)).toBeLessThan(luminance(darkColors.surface));

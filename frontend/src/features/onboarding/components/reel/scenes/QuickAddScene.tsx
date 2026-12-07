@@ -13,7 +13,7 @@ import {
   type ReelSceneProps,
 } from "../ReelParts";
 import { reelCurrencySymbol, REEL_DECIMALS } from "../reelCurrency";
-import { easeOut, easeOutBack, lerp, seg } from "../reelMotion";
+import { easeOut, easeOutBack, quantizedCount, seg } from "../reelMotion";
 import {
   formatStoryAmount,
   MONTH_TOTAL,
@@ -22,7 +22,7 @@ import {
   REEL_PAYEES,
 } from "../reelStory";
 import { ROW_HEIGHT, useReelStyles } from "../reelStyles";
-import { useClockValue } from "../useClockValue";
+import { useClockValue } from "@/hooks/useClockValue";
 
 // The amount is typed like a keypad: in minor units, so 4.80 reads 0.04, 0.48, 4.80.
 const ENTRY_MINOR_UNITS = 10 ** REEL_DECIMALS[REEL_MONEY.currency];
@@ -47,10 +47,12 @@ const CHIP_END = 2700;
 const COUNT_START = 2500;
 const COUNT_END = 3300;
 
+/** The counted total, in about 30 steps: the text is React state, so it must not change every frame. */
 function readTotal(ms: number): number {
   "worklet";
+  const eased = easeOut(seg(ms, COUNT_START, COUNT_END));
   return Math.round(
-    lerp(START_TOTAL, FINAL_TOTAL, easeOut(seg(ms, COUNT_START, COUNT_END))),
+    START_TOTAL + quantizedCount(FINAL_TOTAL - START_TOTAL, eased),
   );
 }
 
@@ -88,8 +90,15 @@ export function QuickAddScene({ clock, initialMs }: ReelSceneProps) {
       transform: [{ scale: 1 + p * 0.8 }],
     };
   });
-  const slotStyle = useAnimatedStyle(() => ({
-    height: easeOut(seg(clock.value, SLOT_START, SLOT_END)) * ROW_HEIGHT,
+  // The new row's slot is always one row tall; the whole stack slides down into view (a
+  // transform) instead of the slot growing (a layout pass every frame). The list clips what is above.
+  const stackStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateY:
+          (easeOut(seg(clock.value, SLOT_START, SLOT_END)) - 1) * ROW_HEIGHT,
+      },
+    ],
   }));
   const entryStyle = useAnimatedStyle(() => {
     const p = easeOut(seg(clock.value, SLOT_START, SLOT_END));
@@ -137,43 +146,45 @@ export function QuickAddScene({ clock, initialMs }: ReelSceneProps) {
       </View>
 
       <View style={styles.list}>
-        <Animated.View style={[styles.slot, slotStyle]}>
-          <Animated.View style={[styles.entry, entryStyle]}>
-            <View style={[styles.tile, styles.tileEntry]}>
-              <Animated.View style={[styles.tileGlyph, plusGlyphStyle]}>
-                <Plus size={18} color={colors.inkSoft} strokeWidth={2} />
-              </Animated.View>
-              <Animated.View
-                style={[
-                  styles.tileGlyph,
-                  { backgroundColor: withAlpha(food.color, colors.categoryTileAlpha) },
-                  categoryGlyphStyle,
-                ]}
-              >
-                <CategoryLucideIcon
-                  iconName={food.icon_name}
-                  color={food.color}
-                  size={18}
-                  strokeWidth={2}
-                />
-              </Animated.View>
-            </View>
-            <View style={styles.rowText}>
-              <Animated.View style={titleStyle}>
-                <ReelText style={styles.rowTitle}>{REEL_PAYEES.coffee.title}</ReelText>
-              </Animated.View>
-              <Animated.View style={[styles.chip, chipStyle]}>
-                <ReelText style={styles.chipText}>{food.name}</ReelText>
-              </Animated.View>
-            </View>
-            <ReelText style={styles.rowAmount}>{amountLabel}</ReelText>
-          </Animated.View>
-        </Animated.View>
+        <Animated.View style={stackStyle}>
+          <View style={styles.slot}>
+            <Animated.View style={[styles.entry, entryStyle]}>
+              <View style={[styles.tile, styles.tileEntry]}>
+                <Animated.View style={[styles.tileGlyph, plusGlyphStyle]}>
+                  <Plus size={18} color={colors.inkSoft} strokeWidth={2} />
+                </Animated.View>
+                <Animated.View
+                  style={[
+                    styles.tileGlyph,
+                    { backgroundColor: withAlpha(food.color, colors.categoryTileAlpha) },
+                    categoryGlyphStyle,
+                  ]}
+                >
+                  <CategoryLucideIcon
+                    iconName={food.icon_name}
+                    color={food.color}
+                    size={18}
+                    strokeWidth={2}
+                  />
+                </Animated.View>
+              </View>
+              <View style={styles.rowText}>
+                <Animated.View style={titleStyle}>
+                  <ReelText style={styles.rowTitle}>{REEL_PAYEES.coffee.title}</ReelText>
+                </Animated.View>
+                <Animated.View style={[styles.chip, chipStyle]}>
+                  <ReelText style={styles.chipText}>{food.name}</ReelText>
+                </Animated.View>
+              </View>
+              <ReelText style={styles.rowAmount}>{amountLabel}</ReelText>
+            </Animated.View>
+          </View>
 
-        {/* Newest first: the rows the Voice and Receipt scenes added. */}
-        <ReelPayeeRow payee={REEL_PAYEES.bakery} />
-        <ReelPayeeRow payee={REEL_PAYEES.lunch} />
-        <ReelPayeeRow payee={REEL_PAYEES.taxi} />
+          {/* Newest first: the rows the Voice and Receipt scenes added. */}
+          <ReelPayeeRow payee={REEL_PAYEES.bakery} />
+          <ReelPayeeRow payee={REEL_PAYEES.lunch} />
+          <ReelPayeeRow payee={REEL_PAYEES.taxi} />
+        </Animated.View>
       </View>
     </View>
   );

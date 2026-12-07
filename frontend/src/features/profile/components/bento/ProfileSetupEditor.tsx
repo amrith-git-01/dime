@@ -10,7 +10,10 @@ import { TwoToneCard } from "@/components/shared";
 import { Button, TextField } from "@/components/ui";
 import { spacing } from "@/constants";
 import { fontFamilies } from "@/constants/fonts";
-import type { UsernameValidation } from "@/hooks/useProfileSetup";
+import {
+  USERNAME_MAX_LENGTH,
+  type UsernameValidation,
+} from "../../utils/validateUsername";
 
 import {
   PROFILE_SETUP_AVATAR_SIZE,
@@ -52,7 +55,11 @@ export const ProfileSetupEditor = memo(function ProfileSetupEditor({
 }: ProfileSetupEditorProps) {
   const styles = useStyles();
   const usernameCountLabel = useMemo(
-    () => <Text style={styles.charCount}>{username.trim().length}/20</Text>,
+    () => (
+      <Text style={styles.charCount}>
+        {username.trim().length}/{USERNAME_MAX_LENGTH}
+      </Text>
+    ),
     [styles, username],
   );
 
@@ -66,6 +73,7 @@ export const ProfileSetupEditor = memo(function ProfileSetupEditor({
           </Text>
           <ProfileAvatarEditor
             avatarUrl={avatarUrl}
+            name={username}
             avatarSize={PROFILE_SETUP_AVATAR_SIZE}
             refreshFabSize={PROFILE_SETUP_REFRESH_FAB_SIZE}
             refreshIconSize={PROFILE_SETUP_REFRESH_ICON_SIZE}
@@ -84,6 +92,10 @@ export const ProfileSetupEditor = memo(function ProfileSetupEditor({
               onChangeText={onUsernameChange}
               autoCapitalize="none"
               autoCorrect={false}
+              maxLength={USERNAME_MAX_LENGTH}
+              returnKeyType="done"
+              autoComplete="username-new"
+              textContentType="username"
               editable={!disabled}
               showClear
               errorMessage={fieldError}
@@ -151,7 +163,7 @@ const useStyles = createThemedStyles(({ colors }) => ({
     fontFamily: fontFamilies.regular,
     fontSize: 13,
     lineHeight: 18,
-    color: colors.inkFaint,
+    color: colors.inkSoft,
     alignSelf: "flex-start",
   },
   bodyInner: {

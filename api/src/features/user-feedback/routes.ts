@@ -15,5 +15,5 @@ userFeedbackRoutes.use(requireAuth);
 
 userFeedbackRoutes.post('/', rateLimit('WRITE_LIMITER'), validate('json', feedbackBodySchema), async (c) => {
   const user = currentUser(c);
-  return c.json(await createFeedback(getDb(c), user.id, c.req.valid('json'), user.email), 201);
+  return c.json(await createFeedback(getDb(c), user.id, c.req.valid('json')), 201);
 });

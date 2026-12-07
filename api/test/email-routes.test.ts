@@ -63,7 +63,17 @@ describe('GET /api/v1/email/unsubscribe', () => {
   it('creates the settings row (digest off, everything else default) for a user who has none yet', async () => {
     const token = await signUnsubscribeToken({ secret: SECRET, userId: USER_ID, kind: 'weekly' });
     expect((await call(unsubscribeUrl(token), { token: false, env: emailEnv().env })).status).toBe(200);
-    expect(await settingsOf()).toMatchObject({ weekly_email_enabled: 0, monthly_email_enabled: 1, budget_monthly_warn_pct: 80 });
+    // Digests are opt-in (R-04): a row created now starts with both off.
+    expect(await settingsOf()).toMatchObject({ weekly_email_enabled: 0, monthly_email_enabled: 0, budget_monthly_warn_pct: 80 });
+  });
+
+  it('an `all` token (the welcome email header link) switches every digest off', async () => {
+    await seedSettings({ weekly_email_enabled: 1, monthly_email_enabled: 1 });
+    const token = await signUnsubscribeToken({ secret: SECRET, userId: USER_ID, kind: 'all' });
+    const res = await call(unsubscribeUrl(token), { token: false, env: emailEnv().env });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('Email summaries are off.');
+    expect(await settingsOf()).toMatchObject({ weekly_email_enabled: 0, monthly_email_enabled: 0 });
   });
 
   it('works without authentication and without a body (it is a link in an email)', async () => {

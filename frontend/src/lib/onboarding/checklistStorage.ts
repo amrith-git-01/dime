@@ -1,5 +1,3 @@
-import { createMMKV } from "react-native-mmkv";
-
 import {
   EMPTY_CHECKLIST_PERSISTED,
   type ChecklistPersisted,
@@ -7,9 +5,9 @@ import {
 import { CHECKLIST_ITEM_IDS } from "@/features/onboarding/constants/checklistItems";
 import type { ChecklistItemId } from "@/features/onboarding/types";
 
-/** Per-user keys in the device-level onboarding store, so sign-out need not wipe it. */
-const onboardingMmkv = createMMKV({ id: "dime-onboarding" });
+import { onboardingMmkv } from "./onboardingMmkv";
 
+/** Per-user keys in the device-level onboarding store, so sign-out need not wipe it. */
 const checklistKey = (userId: string) => `checklist.state.v1:${userId}`;
 
 const isItemId = (value: unknown): value is ChecklistItemId =>

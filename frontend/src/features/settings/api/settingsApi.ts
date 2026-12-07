@@ -53,8 +53,9 @@ export function mapDto(dto: UserSettingsDto): UserSettings {
     deviceNotificationsEnabled: dto.device_notifications_enabled,
     dailyExpenseReminderEnabled: dto.daily_expense_reminder_enabled,
     dailyExpenseReminderTime: dto.daily_expense_reminder_time,
-    weeklyEmailEnabled: dto.weekly_email_enabled ?? true,
-    monthlyEmailEnabled: dto.monthly_email_enabled ?? true,
+    // Digest emails are opt-in: a server that sends nothing means "off".
+    weeklyEmailEnabled: dto.weekly_email_enabled ?? false,
+    monthlyEmailEnabled: dto.monthly_email_enabled ?? false,
     reportAlertsEnabled: dto.report_alerts_enabled ?? true,
     reportRoastLevel: isReportRoastLevel(dto.report_roast_level)
       ? dto.report_roast_level

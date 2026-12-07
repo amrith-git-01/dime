@@ -1,7 +1,12 @@
-import { Image } from "expo-image";
 import { RefreshCw } from "lucide-react-native";
 import { memo, useCallback, useMemo } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import Animated from "react-native-reanimated";
 
 import { fontFamilies } from "@/constants/fonts";
@@ -9,6 +14,8 @@ import { spacing } from "@/constants";
 import { useAvatarRefreshAnimation } from "@/hooks/useAvatarRefreshAnimation";
 import { triggerHaptic } from "@/lib/haptics/nativeHaptics";
 import { createThemedStyles, useTheme } from "@/theme";
+
+import { AvatarImage } from "./AvatarImage";
 
 const DEFAULT_AVATAR_SIZE = 96;
 
@@ -26,7 +33,10 @@ function refreshFabOnRingPosition(
 }
 
 export type ProfileAvatarEditorProps = {
+  /** The picture to show; empty for none (the initials of `name` show instead, also if it fails to load). */
   avatarUrl: string;
+  /** Whose avatar it is: the initials shown while there is no picture. */
+  name: string;
   disabled?: boolean;
   onRefreshRandom: () => void;
   /** Avatar diameter; profile setup uses 120, account settings uses ~112. */
@@ -40,6 +50,7 @@ export type ProfileAvatarEditorProps = {
 
 export const ProfileAvatarEditor = memo(function ProfileAvatarEditor({
   avatarUrl,
+  name,
   disabled = false,
   onRefreshRandom,
   avatarSize = DEFAULT_AVATAR_SIZE,
@@ -64,6 +75,8 @@ export const ProfileAvatarEditor = memo(function ProfileAvatarEditor({
     void triggerHaptic();
     onRefreshRandom();
     runRefreshFeedback();
+    // The new picture is only visual; say that it changed.
+    AccessibilityInfo.announceForAccessibility("New avatar");
   }, [onRefreshRandom, runRefreshFeedback]);
 
   return (
@@ -91,10 +104,10 @@ export const ProfileAvatarEditor = memo(function ProfileAvatarEditor({
               avatarAnimatedStyle,
             ]}
           >
-            <Image
-              source={{ uri: avatarUrl }}
-              style={styles.avatarImage}
-              contentFit="cover"
+            <AvatarImage
+              uri={avatarUrl}
+              name={name}
+              size={avatarSize}
               accessibilityLabel="Profile photo"
             />
           </Animated.View>
@@ -128,20 +141,14 @@ export const ProfileAvatarEditor = memo(function ProfileAvatarEditor({
       </View>
 
       {hint ? (
-        <Text
-          style={styles.hint}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.85}
-        >
-          {hint}
-        </Text>
+        <Text style={styles.hint}>{hint}</Text>
       ) : null}
     </View>
   );
 });
 
-const useStyles = createThemedStyles(({ colors, shadows }) => ({
+const useStyles = createThemedStyles(({ colors, shadows }) => ({
+
   wrap: {
     width: "100%",
     alignItems: "center",
@@ -162,10 +169,6 @@ const useStyles = createThemedStyles(({ colors, shadows }) => ({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.line,
     backgroundColor: colors.surface,
-  },
-  avatarImage: {
-    width: "100%",
-    height: "100%",
   },
   refreshFab: {
     position: "absolute",
@@ -188,7 +191,7 @@ const useStyles = createThemedStyles(({ colors, shadows }) => ({
     fontFamily: fontFamilies.regular,
     fontSize: 13,
     lineHeight: 18,
-    color: colors.inkFaint,
+    color: colors.inkSoft,
     textAlign: "center",
   },
 }));

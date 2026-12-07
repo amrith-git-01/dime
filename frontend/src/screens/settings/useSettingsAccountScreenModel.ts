@@ -4,10 +4,10 @@ import { useAccountAvatarDraft } from "@/features/profile/hooks/useAccountAvatar
 import { useCurrentUserProfileQuery } from "@/features/profile/hooks/useCurrentUserProfileQuery";
 import { useSaveProfileMutation } from "@/features/profile/hooks/useSaveProfileMutation";
 import { resolveProfileDisplay } from "@/features/profile/profileDisplay";
-import { validateUsername } from "@/features/settings/utils/validateUsername";
+import { validateUsername } from "@/features/profile/utils/validateUsername";
 import { useToast } from "@/features/toast/useToast";
 import { useSessionUserId } from "@/hooks/useSessionUserId";
-import { uploadProfileAvatarFromUrl } from "@/lib/api/uploadProfileAvatar";
+import { uploadProfileAvatarFromUrl } from "@/features/profile/api/avatarApi";
 import { useCurrentUserStore } from "@/stores/currentUserStore";
 
 export function useSettingsAccountScreenModel() {
@@ -17,9 +17,9 @@ export function useSettingsAccountScreenModel() {
   const { data: queryProfile } = useCurrentUserProfileQuery(userId);
   const profile = queryProfile ?? cachedProfile;
 
-  const { avatarUrl: savedAvatarUrl } = useMemo(
-    () => resolveProfileDisplay(profile, userId),
-    [profile, userId],
+  const { avatarUrl: savedAvatarUrl, displayName } = useMemo(
+    () => resolveProfileDisplay(profile),
+    [profile],
   );
 
   const saveMutation = useSaveProfileMutation();
@@ -31,7 +31,7 @@ export function useSettingsAccountScreenModel() {
     isDirty: avatarDirty,
     refreshRandomAvatar,
     resetPreview,
-  } = useAccountAvatarDraft(savedAvatarUrl);
+  } = useAccountAvatarDraft(savedAvatarUrl ?? "");
 
   const initialUsername = profile?.username?.trim() ?? "";
   const [username, setUsername] = useState(initialUsername);
@@ -107,6 +107,7 @@ export function useSettingsAccountScreenModel() {
   return {
     editorProps: {
       previewAvatarUrl: previewUrl,
+      avatarName: username.trim() || displayName,
       username,
       email: profile?.email?.trim() || "—",
       onUsernameChange: setUsername,

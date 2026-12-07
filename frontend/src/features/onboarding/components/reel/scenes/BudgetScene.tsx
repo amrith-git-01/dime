@@ -6,7 +6,7 @@ import { fontFamilies } from "@/constants/fonts";
 import { createThemedStyles } from "@/theme";
 
 import { ReelText, type ReelSceneProps } from "../ReelParts";
-import { easeOut, seg } from "../reelMotion";
+import { easeOut, quantizedCount, seg } from "../reelMotion";
 import {
   formatStoryAmount,
   MONTH_BUDGET,
@@ -14,7 +14,7 @@ import {
   MONTH_TOTAL,
 } from "../reelStory";
 import { SCENE_HEIGHT, SCENE_WIDTH } from "../reelStyles";
-import { useClockValue } from "../useClockValue";
+import { useClockValue } from "@/hooks/useClockValue";
 
 const BUDGET = MONTH_BUDGET;
 const SPENT = MONTH_TOTAL;
@@ -31,9 +31,10 @@ const FILL_END = 2300;
 const SPLIT_START = 2300;
 const SPLIT_END = 2700;
 
+/** The counted amount, in about 30 steps: the text is React state, so it must not change every frame. */
 function readSpent(ms: number): number {
   "worklet";
-  return Math.round(SPENT * easeOut(seg(ms, FILL_START, FILL_END)));
+  return quantizedCount(SPENT, easeOut(seg(ms, FILL_START, FILL_END)));
 }
 
 /** Scene 4: the month budget card (as on Home): the bar fills and "left of" counts down. */
@@ -47,8 +48,13 @@ export function BudgetScene({ clock, initialMs }: ReelSceneProps) {
     const p = easeOut(seg(clock.value, 0, ENTER_END));
     return { opacity: p, transform: [{ translateY: (1 - p) * 10 }] };
   });
+  // The bar is full width and scaled from its left edge: a transform, so no layout pass per frame.
   const fillStyle = useAnimatedStyle(() => ({
-    width: `${easeOut(seg(clock.value, FILL_START, FILL_END)) * FINAL_PROGRESS * 100}%`,
+    transform: [
+      {
+        scaleX: easeOut(seg(clock.value, FILL_START, FILL_END)) * FINAL_PROGRESS,
+      },
+    ],
   }));
   const splitStyle = useAnimatedStyle(() => ({
     opacity: seg(clock.value, SPLIT_START, SPLIT_END),
@@ -140,8 +146,10 @@ const useStyles = createThemedStyles(({ colors }) => ({
     backgroundColor: colors.surfaceSunken,
   },
   fill: {
+    width: "100%",
     height: BAR_HEIGHT,
     borderRadius: BAR_HEIGHT / 2,
     backgroundColor: colors.accent,
+    transformOrigin: "left",
   },
 }));

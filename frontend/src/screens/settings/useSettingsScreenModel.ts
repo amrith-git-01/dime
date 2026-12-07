@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { toursProgressLabel, useTourProgress } from "@/features/appTour";
 import { useConfirmSignOut } from "@/features/auth/hooks/useConfirmSignOut";
 import { useUserProfile } from "@/hooks/useUserProfile";
+import { getLegalLinks, openLegalPage } from "@/lib/legal";
 import type { MainStackParamList } from "@/navigation/types";
 import { THEME_PREFERENCE_LABELS, useThemePreference } from "@/theme";
 
@@ -34,6 +35,19 @@ export function useSettingsScreenModel() {
     [navigation],
   );
 
+  // The Legal rows exist only once the Terms and Privacy Policy pages do (both URLs configured).
+  const legal = getLegalLinks();
+  const openTerms = useCallback(() => {
+    if (legal) {
+      void openLegalPage(legal.termsUrl);
+    }
+  }, [legal]);
+  const openPrivacy = useCallback(() => {
+    if (legal) {
+      void openLegalPage(legal.privacyUrl);
+    }
+  }, [legal]);
+
   const { seenCount, total } = useTourProgress();
   const toursSubtitle = `${toursProgressLabel(seenCount, total)}. Quick walkthroughs of every screen`;
 
@@ -45,6 +59,9 @@ export function useSettingsScreenModel() {
     signOutLoading,
     signOutConfirmModalProps,
     openDestination,
+    showLegal: legal !== null,
+    openTerms,
+    openPrivacy,
     toursSubtitle,
     onSignOut: confirmSignOut,
   };

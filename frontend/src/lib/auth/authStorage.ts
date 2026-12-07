@@ -4,7 +4,7 @@ import { createMMKV } from "react-native-mmkv";
 
 import { reportError } from "@/lib/reportError";
 
-import type { AuthSession } from "./types";
+import { parseAuthSession, type AuthSession } from "./types";
 
 const ENCRYPTION_KEY_STORE_KEY = "dime.supabase-auth.mmkv-key";
 const AUTH_MMKV_ID = "dime-auth-encrypted";
@@ -16,7 +16,10 @@ const LEGACY_PLAIN_MMKV_ID = "supabase-auth";
 const AUTH_META_MMKV_ID = "dime-auth-meta";
 const LEGACY_CLEANED_KEY = "legacy_cleaned";
 
-/** 16 random bytes as 32 hex chars = a 32-byte AES-256 key. Kept in the OS keystore, not in MMKV. */
+/**
+ * 16 random bytes (128 bits of entropy) written as 32 hex characters. MMKV takes that text as its
+ * 32-byte AES-256 key string. Kept in the OS keystore, not in MMKV.
+ */
 function generateEncryptionKey(): string {
   return Array.from(getRandomBytes(16), (byte) =>
     byte.toString(16).padStart(2, "0"),
@@ -124,17 +127,6 @@ function createAuthMmkv(): AuthStore {
 
 const authMmkv = createAuthMmkv();
 
-function isSession(value: unknown): value is AuthSession {
-  const s = value as Partial<AuthSession> | null;
-  return (
-    !!s &&
-    typeof s.access_token === "string" &&
-    typeof s.refresh_token === "string" &&
-    typeof s.expires_at === "number" &&
-    typeof s.user?.id === "string"
-  );
-}
-
 /** Synchronous read of the persisted session (no network). */
 export function readStoredAuthSession(): AuthSession | null {
   const raw = authMmkv.getString(SESSION_KEY);
@@ -142,8 +134,7 @@ export function readStoredAuthSession(): AuthSession | null {
     return null;
   }
   try {
-    const session: unknown = JSON.parse(raw);
-    return isSession(session) ? session : null;
+    return parseAuthSession(JSON.parse(raw));
   } catch {
     return null;
   }

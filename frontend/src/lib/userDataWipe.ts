@@ -21,6 +21,7 @@ import { useAgentChatUiStore } from "@/stores/agentChatUiStore";
 import { useCurrentUserStore } from "@/stores/currentUserStore";
 import { useOutboxStore } from "@/stores/outboxStore";
 import { usePendingDeepLinkStore } from "@/stores/pendingDeepLinkStore";
+import { useSignInHintStore } from "@/stores/signInHintStore";
 import { useReceiptScanUiStore } from "@/stores/receiptScanUiStore";
 import { useToastUiStore } from "@/stores/toastUiStore";
 import { useVoiceCaptureUiStore } from "@/stores/voiceCaptureUiStore";
@@ -62,6 +63,7 @@ function resetUserScopedUiStores(): void {
     true,
   );
   useReceiptScanUiStore.setState(useReceiptScanUiStore.getInitialState(), true);
+  useSignInHintStore.setState(useSignInHintStore.getInitialState(), true);
   useToastUiStore.setState(useToastUiStore.getInitialState(), true);
   useVoiceCaptureUiStore.setState(
     useVoiceCaptureUiStore.getInitialState(),

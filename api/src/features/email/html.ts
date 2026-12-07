@@ -379,10 +379,11 @@ export function renderDigestHtml(input: DigestHtmlInput): string {
 
 export function renderUnsubscribedHtml(kind: string): string {
   const label = kind === 'weekly' ? 'weekly' : 'monthly';
+  const heading = kind === 'all' ? 'Email summaries are off.' : `${label.charAt(0).toUpperCase()}${label.slice(1)} letters are off.`;
   const inner =
     wordmark() +
     kicker('EMAIL SUMMARIES') +
-    hero(`${label.charAt(0).toUpperCase()}${label.slice(1)} letters are off.`) +
+    hero(heading) +
     body('You can turn them back on in Dime under Settings → Email summaries.');
   return wrap(inner);
 }

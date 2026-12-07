@@ -71,8 +71,10 @@ export const DEFAULT_SETTINGS: UserSettings = {
   device_notifications_enabled: true,
   daily_expense_reminder_enabled: true,
   daily_expense_reminder_time: '20:00',
-  weekly_email_enabled: true,
-  monthly_email_enabled: true,
+  // Digest emails are opt-in (R-04): off for every new settings row and for a user with no row. Existing rows are untouched
+  // (the column's SQL DEFAULT stays 1, but `insertDefaults` always writes these values explicitly).
+  weekly_email_enabled: false,
+  monthly_email_enabled: false,
   report_alerts_enabled: true,
   report_roast_level: 'spicy',
   card_layouts: {},

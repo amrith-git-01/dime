@@ -9,7 +9,8 @@ import { useSessionUserId } from "./useSessionUserId";
 export type UseUserProfileResult = {
   username: string | null;
   email: string | null;
-  avatarUrl: string;
+  /** The stored picture, or null (draw initials). */
+  avatarUrl: string | null;
   loading: boolean;
   fetchError: boolean;
   /** Resolved line-2 label: username, else email local-part, else "You". */
@@ -33,8 +34,8 @@ export function useUserProfile(): UseUserProfileResult {
   const username = profile?.username ?? null;
 
   const { displayName, avatarUrl } = useMemo(
-    () => resolveProfileDisplay(profile, userId),
-    [profile, userId],
+    () => resolveProfileDisplay(profile),
+    [profile],
   );
 
   return {

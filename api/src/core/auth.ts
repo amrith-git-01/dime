@@ -8,9 +8,9 @@ import type { AppBindings } from './env';
 import { ServiceUnavailableError, UnauthorizedError } from './errors';
 import { log } from './logging';
 
+/** The access token carries no email (R-23): read it from `users` when needed. */
 export interface AuthUser {
   id: string;
-  email: string | undefined;
 }
 
 let keyCache: { secret: string; key: Uint8Array } | undefined;
@@ -74,11 +74,23 @@ export const requireAuth = createMiddleware<AppBindings>(async (c, next) => {
   const sub = payload.sub;
   if (typeof sub !== 'string' || !sub) throw new UnauthorizedError('Invalid token subject.');
 
-  c.set('user', {
-    id: sub,
-    email: typeof payload['email'] === 'string' ? payload['email'] : undefined,
-  });
+  c.set('user', { id: sub });
   if (typeof payload['sid'] === 'string') c.set('sessionId', payload['sid']);
+  await next();
+});
+
+/**
+ * Like `requireAuth`, but a missing or invalid access token just leaves `c.var.user` unset (the handler decides what
+ * that means). A misconfigured deployment (no secret) still answers 503.
+ */
+export const optionalAuth = createMiddleware<AppBindings>(async (c, next) => {
+  if (!c.get('user') && c.req.header('Authorization')) {
+    try {
+      await requireAuth(c, () => Promise.resolve());
+    } catch (err) {
+      if (!(err instanceof UnauthorizedError)) throw err;
+    }
+  }
   await next();
 });
 
