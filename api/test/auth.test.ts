@@ -105,7 +105,7 @@ describe('POST /auth/google', () => {
     const s = await signIn({ email: 'me@example.com' });
     const res = await call('/api/v1/me', { token: s.access_token });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ id: s.user.id, email: 'me@example.com', username: null, avatar_url: null, currency: null });
+    expect(await res.json()).toEqual({ id: s.user.id, email: 'me@example.com', username: null, avatar_url: null, currency: null, country: null, locale: null, timezone: null });
   });
 
   it('reuses the user on the next sign-in', async () => {

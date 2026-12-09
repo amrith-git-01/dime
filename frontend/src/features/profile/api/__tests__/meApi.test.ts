@@ -16,6 +16,9 @@ const FULL = {
   username: "ada",
   avatar_url: "https://api.example.com/media/avatars/u/1.png",
   currency: "INR",
+  country: "IN",
+  locale: "en-IN",
+  timezone: "Asia/Kolkata",
 };
 
 describe("fetchMe", () => {
@@ -36,6 +39,9 @@ describe("fetchMe", () => {
       username: null,
       avatar_url: null,
       currency: null,
+      country: null,
+      locale: null,
+      timezone: null,
     });
   });
 
@@ -61,10 +67,41 @@ describe("putProfile", () => {
       currency: "INR",
       avatar_url: "https://x/y.png",
     });
+  });
+
+  it("rejects a body that is not a profile", async () => {
     put.mockResolvedValue({ data: { nope: true } });
     await expect(putProfile({ username: "ada", currency: "INR" })).rejects.toBeInstanceOf(
       InvalidApiResponseError,
     );
+  });
+
+  it("sends the region fields only when they have a value", async () => {
+    put.mockResolvedValue({ data: FULL });
+    await putProfile({
+      username: "José Álvarez",
+      currency: "GBP",
+      country: " GB ",
+      locale: "en-GB",
+      timezone: "Europe/London",
+    });
+    expect(put).toHaveBeenLastCalledWith("/api/v1/me/profile", {
+      username: "José Álvarez",
+      currency: "GBP",
+      country: "GB",
+      locale: "en-GB",
+      timezone: "Europe/London",
+    });
+    await putProfile({ username: "ada", currency: "INR", country: null, locale: "", timezone: undefined });
+    expect(put).toHaveBeenLastCalledWith("/api/v1/me/profile", { username: "ada", currency: "INR" });
+  });
+
+  it("leaves the currency out when none is given (the server keeps the stored one)", async () => {
+    put.mockResolvedValue({ data: FULL });
+    await putProfile({ username: "ada", country: "GB" });
+    expect(put).toHaveBeenLastCalledWith("/api/v1/me/profile", { username: "ada", country: "GB" });
+    await putProfile({ username: "ada", currency: null });
+    expect(put).toHaveBeenLastCalledWith("/api/v1/me/profile", { username: "ada" });
   });
 });
 
@@ -76,6 +113,9 @@ describe("parseMeResponse", () => {
       username: null,
       avatar_url: null,
       currency: null,
+      country: null,
+      locale: null,
+      timezone: null,
     });
   });
 });

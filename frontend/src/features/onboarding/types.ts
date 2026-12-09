@@ -7,9 +7,6 @@ export type OnboardingProgress = {
   asked_ai: boolean;
 };
 
-/** The three answers of the "What do you want from Dime?" step in profile setup. */
-export type OnboardingGoal = "track" | "budget" | "save";
-
 /** Rows of the Home "Get started" checklist. */
 export type ChecklistItemId =
   | "firstExpense"

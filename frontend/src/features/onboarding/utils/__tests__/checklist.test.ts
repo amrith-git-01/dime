@@ -8,7 +8,6 @@ import {
   EMPTY_CHECKLIST_PERSISTED,
   isChecklistVisible,
   observeChecklist,
-  orderChecklistItems,
   resolveDone,
   type ChecklistFlags,
   type ChecklistPersisted,
@@ -54,31 +53,6 @@ describe("checklistFlags", () => {
 
   it("is all open until the progress loaded", () => {
     expect(countDone(checklistFlags(undefined, false))).toBe(0);
-  });
-});
-
-describe("orderChecklistItems", () => {
-  it("keeps the default order without a goal or for tracking", () => {
-    expect(orderChecklistItems(null)).toEqual([...CHECKLIST_ITEM_IDS]);
-    expect(orderChecklistItems("track")).toEqual([...CHECKLIST_ITEM_IDS]);
-  });
-
-  it("puts the budget second for the budget goal", () => {
-    expect(orderChecklistItems("budget")).toEqual([
-      "firstExpense",
-      "budget",
-      "voiceOrScan",
-      "recurring",
-      "widget",
-      "askAi",
-    ]);
-  });
-
-  it("puts the recurring item second for the save goal", () => {
-    const order = orderChecklistItems("save");
-    expect(order.slice(0, 2)).toEqual(["firstExpense", "recurring"]);
-    expect(order).toHaveLength(CHECKLIST_ITEM_IDS.length);
-    expect(new Set(order).size).toBe(CHECKLIST_ITEM_IDS.length);
   });
 });
 

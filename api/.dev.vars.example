@@ -46,7 +46,7 @@ MAX_VOICE_UPLOAD_BYTES=15728640
 # HMAC key of signed /media links for receipts and voice (use `openssl rand -base64 48`). Without it those links are null.
 MEDIA_URL_SECRET=placeholder-long-random-string-at-least-32-chars
 SIGNED_URL_TTL_SECONDS=21600
-AVATAR_URL_ALLOWED_HOSTS=api.dicebear.com
+AVATAR_URL_ALLOWED_HOSTS=api.dicebear.com,lh3.googleusercontent.com
 
 # --- CORS: comma-separated origins; empty = no CORS headers (mobile app needs none) ---
 CORS_ORIGINS=

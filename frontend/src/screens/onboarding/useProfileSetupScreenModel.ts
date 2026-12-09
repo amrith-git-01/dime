@@ -3,42 +3,64 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { BackHandler } from "react-native";
 
-import { upsertBudget } from "@/features/budgets/api/budgetsApi";
-import { invalidateBudgetAlertQueries } from "@/features/budgets/cache/invalidateBudgetQueries";
-import { budgetQueryKeys } from "@/features/budgets/queryKeys";
-import type { OnboardingGoal } from "@/features/onboarding/types";
-import {
-  resolveGoalSubmission,
-  sanitizeBudgetInput,
-} from "@/features/onboarding/utils/goalInput";
 import { useConfirmSignOut } from "@/features/auth/hooks/useConfirmSignOut";
-import { uploadProfileAvatarFromUrl } from "@/features/profile/api/avatarApi";
+import { useRegionDraft } from "@/features/profile/hooks/useRegionDraft";
 import { useSaveProfileMutation } from "@/features/profile/hooks/useSaveProfileMutation";
 import { classifyProfileSaveError } from "@/features/profile/utils/profileSaveError";
-import { useToast } from "@/features/toast/useToast";
+import { uploadAvatarAfterSetup } from "@/features/profile/utils/uploadAvatarAfterSetup";
+import {
+  NAME_ERROR_MESSAGE,
+  NAME_MAX_LENGTH,
+} from "@/features/profile/utils/validateName";
 import { useProfileSetup } from "@/hooks/useProfileSetup";
-import { clearStoredGoal, setStoredGoal } from "@/lib/onboarding/goalStorage";
-import { reportError } from "@/lib/reportError";
 import { useSessionUserId } from "@/hooks/useSessionUserId";
+import { detectRegion } from "@/lib/region";
+import { useSignInHintStore } from "@/stores/signInHintStore";
 
-/** `profile`: avatar and username. `goal`: "What do you want from Dime?" (saved together with the profile). */
-export type ProfileSetupStep = "profile" | "goal";
+export const SAVE_FAILED_MESSAGE =
+  "Couldn't finish setup. Check your connection and try again.";
+
+/** Why the sign-out question is open: Back (leaving setup) or the "Not you?" link. */
+type LeaveReason = "back" | "link";
+
+/** The Google first name as a prefill: trimmed and cut to the name limit. */
+function prefillName(givenName: string | null | undefined): string {
+  return Array.from(givenName?.trim() ?? "")
+    .slice(0, NAME_MAX_LENGTH)
+    .join("");
+}
 
 export function useProfileSetupScreenModel() {
-  const { avatarUrl, refreshAvatarSeed, username, setUsername, validation } =
-    useProfileSetup();
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  /** A problem that is not about the username (shown on the goal step, where the save is made). */
-  const [saveError, setSaveError] = useState<string | null>(null);
-  /** The server refused the username: shown on the username field, on the step that has it. */
-  const [usernameError, setUsernameError] = useState<string | null>(null);
-
-  const [step, setStep] = useState<ProfileSetupStep>("profile");
-  const [goal, setGoal] = useState<OnboardingGoal | null>(null);
-  const [budgetText, setBudgetText] = useState("");
   const queryClient = useQueryClient();
   const { userId } = useSessionUserId();
-  const { showToast } = useToast();
+
+  // What Google told us at sign-in, read once: the root route clears the hint as soon as `/me` answers.
+  const [hint] = useState(() => {
+    const current = useSignInHintStore.getState().hint;
+    return current && current.userId === userId ? current : null;
+  });
+  // What the device says about where the person is; the preview and the rows start from it.
+  const [detected] = useState(() => detectRegion());
+
+  const { avatarUrl, pickRandomAvatar, username, setUsername, validation } =
+    useProfileSetup({
+      initialName: prefillName(hint?.givenName),
+      initialPhotoUrl: hint?.photoUrl ?? null,
+    });
+  const region = useRegionDraft(
+    {
+      country: detected.country,
+      currency: detected.currency,
+      timeZone: detected.timeZone,
+    },
+    { followCountry: true },
+  );
+
+  /** "Enter a name" shows once the person edited the name or tried to start with it empty. */
+  const [nameChecked, setNameChecked] = useState(false);
+  const [serverNameError, setServerNameError] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [leaveReason, setLeaveReason] = useState<LeaveReason>("back");
 
   const saveProfileMutation = useSaveProfileMutation();
   const { confirmSignOut, signOutLoading, signOutConfirmModalProps } =
@@ -46,13 +68,17 @@ export function useProfileSetupScreenModel() {
 
   /** A save is running: a second tap must not start another one. */
   const savingRef = useRef(false);
-  /** The avatar already uploaded for this picked image, so a retry does not upload it again. */
-  const uploadedAvatarRef = useRef<{ source: string; url: string } | null>(
-    null,
-  );
 
-  const saving = saveProfileMutation.isPending || uploadingAvatar;
+  const saving = saveProfileMutation.isPending;
   const busy = saving || signOutLoading;
+
+  const askToLeave = useCallback(
+    (reason: LeaveReason) => {
+      setLeaveReason(reason);
+      confirmSignOut();
+    },
+    [confirmSignOut],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -60,151 +86,106 @@ export function useProfileSetupScreenModel() {
         "hardwareBackPress",
         () => {
           // While saving or signing out Back does nothing: it would start a sign-out mid-save.
-          if (busy) {
-            return true;
-          }
-          if (step === "goal") {
-            setStep("profile");
-          } else {
-            confirmSignOut();
+          if (!busy) {
+            askToLeave("back");
           }
           return true;
         },
       );
       return () => subscription.remove();
-    }, [busy, confirmSignOut, step]),
+    }, [askToLeave, busy]),
   );
 
-  const handleUsernameChange = useCallback(
+  const handleNameChange = useCallback(
     (text: string) => {
       setUsername(text);
-      setUsernameError(null);
+      setNameChecked(true);
+      setServerNameError(false);
       setSaveError(null);
     },
     [setUsername],
   );
 
-  // Saving the profile is what moves the app on to Home, so the goal (and its budget) are saved first.
-  const handleFinish = useCallback(
-    async (skip: boolean) => {
-      if (savingRef.current) {
-        return;
-      }
-      savingRef.current = true;
-      setSaveError(null);
-      setUsernameError(null);
-      setUploadingAvatar(true);
-      let budgetSaveFailed = false;
-      try {
-        // Once per picked image: a retry after a failed save reuses the stored copy.
-        let uploadedAvatarUrl: string;
-        if (uploadedAvatarRef.current?.source === avatarUrl) {
-          uploadedAvatarUrl = uploadedAvatarRef.current.url;
-        } else {
-          uploadedAvatarUrl = (await uploadProfileAvatarFromUrl(avatarUrl))
-            .avatar_url;
-          uploadedAvatarRef.current = {
-            source: avatarUrl,
-            url: uploadedAvatarUrl,
-          };
-        }
-
-        const { stored, budgetAmount } = resolveGoalSubmission(
-          goal,
-          budgetText,
-          skip,
-        );
-        if (userId) {
-          if (stored) {
-            setStoredGoal(userId, stored);
-          } else if (skip) {
-            // Skip after a failed Continue must not keep the goal that attempt stored.
-            clearStoredGoal(userId);
-          }
-        }
-        if (budgetAmount) {
-          // Straight to the API (not the mutation hook, which would ask for notifications mid-setup).
-          // A failure is not fatal: the amount stays stored and the budget screens offer it.
-          try {
-            await upsertBudget({ monthlyAmount: budgetAmount });
-            void queryClient.invalidateQueries({
-              queryKey: budgetQueryKeys.all,
-            });
-            invalidateBudgetAlertQueries(queryClient);
-          } catch (budgetError) {
-            budgetSaveFailed = true;
-            reportError(budgetError, "profile setup budget save failed");
-          }
-        }
-        await saveProfileMutation.mutateAsync({
-          username: username.trim(),
-          currency: "INR",
-          avatarUrl: uploadedAvatarUrl,
-        });
-        if (budgetSaveFailed) {
-          showToast({
-            variant: "warning",
-            message:
-              "We couldn't save your budget yet. You can set it from the Budgets tab.",
-          });
-        }
-      } catch (error) {
-        const failure = classifyProfileSaveError(error);
-        if (failure.field === "username") {
-          // The message belongs to the username field, which is on the first step.
-          setUsernameError(failure.message);
-          setStep("profile");
-        } else {
-          setSaveError(failure.message);
-        }
-      } finally {
-        savingRef.current = false;
-        setUploadingAvatar(false);
-      }
-    },
-    [
-      avatarUrl,
-      budgetText,
-      goal,
-      queryClient,
-      saveProfileMutation,
-      showToast,
-      userId,
-      username,
-    ],
-  );
-
-  const handleGoalChange = useCallback((next: OnboardingGoal) => {
-    setGoal(next);
+  // One blocking call saves everything that matters; Home opens when it succeeds (the root route
+  // follows the saved profile). The avatar goes up afterwards and can never block this.
+  const handleStart = useCallback(async () => {
+    if (savingRef.current) {
+      return;
+    }
+    if (!validation.isValid) {
+      setNameChecked(true);
+      return;
+    }
+    savingRef.current = true;
     setSaveError(null);
-  }, []);
+    setServerNameError(false);
+    try {
+      await saveProfileMutation.mutateAsync({
+        username: username.trim(),
+        currency: region.currency,
+        country: region.country,
+        locale: detected.locale,
+        timezone: region.timeZone,
+      });
+      if (userId && avatarUrl) {
+        void uploadAvatarAfterSetup(queryClient, userId, avatarUrl);
+      }
+    } catch (error) {
+      if (classifyProfileSaveError(error).field === "username") {
+        setServerNameError(true);
+      } else {
+        setSaveError(SAVE_FAILED_MESSAGE);
+      }
+    } finally {
+      savingRef.current = false;
+    }
+  }, [
+    avatarUrl,
+    detected.locale,
+    queryClient,
+    region.country,
+    region.currency,
+    region.timeZone,
+    saveProfileMutation,
+    userId,
+    username,
+    validation.isValid,
+  ]);
+
+  const nameError =
+    serverNameError || (nameChecked && !validation.isValid)
+      ? NAME_ERROR_MESSAGE
+      : null;
+
+  const leavingFromBack = leaveReason === "back";
 
   return {
-    step,
-    goal,
-    budgetText,
-    avatarUrl,
     username,
-    validation,
-    /** Shown on the username field. */
-    usernameError,
-    /** Shown on the goal step. */
-    fieldError: saveError,
+    nameError,
+    onNameChange: handleNameChange,
+    avatarUrl,
+    onPickAvatar: pickRandomAvatar,
+    country: region.country,
+    currency: region.currency,
+    timeZone: region.timeZone,
+    locale: detected.locale,
+    onCountryChange: region.setCountry,
+    onCurrencyChange: region.setCurrency,
+    onTimeZoneChange: region.setTimeZone,
+    saveError,
+    saving,
+    /** Everything is locked while saving or signing out. */
     disabled: busy,
-    continueLoading: saving,
-    continueDisabled: busy || !validation.isValid,
-    onGoalChange: handleGoalChange,
-    onBudgetTextChange: (text: string) =>
-      setBudgetText(sanitizeBudgetInput(text)),
-    onProfileContinue: () => setStep("goal"),
-    onGoalBack: () => setStep("profile"),
-    onGoalContinue: () => void handleFinish(false),
-    onGoalSkip: () => void handleFinish(true),
+    onStart: () => void handleStart(),
+    onSignOutPress: () => askToLeave("link"),
     signOutLoading,
-    signOutDisabled: saving,
-    signOutConfirmModalProps,
-    onUsernameChange: handleUsernameChange,
-    onRefreshRandom: refreshAvatarSeed,
-    onSignOut: confirmSignOut,
+    /** Props of the "Leave setup?" / "Sign out?" confirmation. */
+    leaveModalProps: {
+      ...signOutConfirmModalProps,
+      title: leavingFromBack ? "Leave setup?" : "Sign out?",
+      message: leavingFromBack
+        ? "You'll be signed out."
+        : signOutConfirmModalProps.message,
+    },
   };
 }

@@ -78,6 +78,8 @@ describe("useGoogleSignIn", () => {
     expect(useSignInHintStore.getState().hint).toEqual({
       userId: "user-1",
       onboarded: true,
+      givenName: null,
+      photoUrl: null,
     });
     expect(useCurrentUserStore.getState().profile).toBeNull();
     expect(hook.current.error).toBeNull();
@@ -97,7 +99,33 @@ describe("useGoogleSignIn", () => {
       username: null,
       avatar_url: null,
       currency: null,
+      country: null,
+      locale: null,
+      timezone: null,
     });
+  });
+
+  it("keeps the Google first name and photo on the in-memory hint for the setup screen", async () => {
+    mockSignIn.mockResolvedValue({
+      type: "success",
+      data: {
+        idToken: "id-token",
+        user: { givenName: " José ", photo: "https://lh3.googleusercontent.com/a/x=s96-c", name: "José Álvarez" },
+      },
+    });
+    mockExchange.mockResolvedValue({ session: SESSION, onboarded: false });
+    const hook = render();
+    await hook.act(async () => {
+      await hook.current.signInWithGoogle();
+    });
+    expect(useSignInHintStore.getState().hint).toEqual({
+      userId: "user-1",
+      onboarded: false,
+      givenName: "José",
+      photoUrl: "https://lh3.googleusercontent.com/a/x=s96-c",
+    });
+    // Never written to the device: the profile that is stored carries neither.
+    expect(JSON.stringify(useCurrentUserStore.getState().profile)).not.toContain("José");
   });
 
   it("keeps a missing flag (an older server) as null", async () => {
@@ -110,6 +138,8 @@ describe("useGoogleSignIn", () => {
     expect(useSignInHintStore.getState().hint).toEqual({
       userId: "user-1",
       onboarded: null,
+      givenName: null,
+      photoUrl: null,
     });
   });
 
@@ -250,7 +280,12 @@ describe("useGoogleSignIn", () => {
       expect(mockGoogleSignOut).toHaveBeenCalledTimes(1);
       expect(mockExchange).toHaveBeenNthCalledWith(1, "id-token", undefined);
       expect(mockExchange).toHaveBeenNthCalledWith(2, "fresh-token", undefined);
-      expect(useSignInHintStore.getState().hint).toEqual({ userId: "user-1", onboarded: true });
+      expect(useSignInHintStore.getState().hint).toEqual({
+        userId: "user-1",
+        onboarded: true,
+        givenName: null,
+        photoUrl: null,
+      });
       expect(hook.current.error).toBeNull();
       expect(useGoogleAuthGate.getState().isPending).toBe(false);
     });

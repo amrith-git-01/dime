@@ -70,6 +70,15 @@ function cardLayoutsMergePatch(body: SettingsPatch): Record<string, string[] | n
 /** Changing any of these changes when reminders are due, so the next instants are re-planned from the new settings. */
 const affectsReminders = (key: string): boolean => key.startsWith('reminder_') || key === 'reminders_enabled' || key === 'timezone';
 
+/** The zone changed outside the settings PATCH (the profile save): re-plan the reminders in it. Best effort, never throws. */
+export async function replanForNewTimezone(db: Db, userId: string): Promise<void> {
+  try {
+    await replanUserReminders(db, userId, await getOrCreate(db, userId), Date.now());
+  } catch (err) {
+    log.error('reminders_replan_failed', { err, userId });
+  }
+}
+
 /** Common case is one round trip: update-with-return. A missing row is created with the patch applied. */
 export async function patch(db: Db, userId: string, body: SettingsPatch): Promise<UserSettings> {
   const fields = patchFields(body);

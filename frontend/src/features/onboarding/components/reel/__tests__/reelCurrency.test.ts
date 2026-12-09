@@ -1,8 +1,6 @@
 import {
   currencyForRegion,
   formatReelAmount,
-  normalizeLocale,
-  regionOfLocale,
   resolveReelMoney,
   scaleReelAmount,
 } from "../reelCurrency";
@@ -11,23 +9,6 @@ import { buildReelStory } from "../reelStory";
 const money = (locale: string) => resolveReelMoney(locale);
 const format = (amount: number, locale: string, whole = false) =>
   formatReelAmount(amount, money(locale), { whole });
-
-describe("locale parsing", () => {
-  it("turns underscores into dashes and drops POSIX suffixes", () => {
-    expect(normalizeLocale("en_GB")).toBe("en-GB");
-    expect(normalizeLocale("en_US@calendar=gregorian")).toBe("en-US");
-    expect(normalizeLocale("sr_RS_#Latn")).toBe("sr-RS");
-    expect(normalizeLocale("de_DE.UTF-8")).toBe("de-DE");
-    expect(normalizeLocale(undefined)).toBe("");
-    expect(normalizeLocale(null)).toBe("");
-  });
-
-  it("finds the region subtag", () => {
-    expect(regionOfLocale("en-GB")).toBe("GB");
-    expect(regionOfLocale("zh-Hans-CN")).toBe("CN");
-    expect(regionOfLocale("en")).toBeUndefined();
-  });
-});
 
 describe("region to currency", () => {
   it.each([

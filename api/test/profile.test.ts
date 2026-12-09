@@ -69,7 +69,7 @@ describe('GET /me', () => {
     const res = await call('/api/v1/me', {}, ctx);
     await flush();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ id: USER_ID, email: 'a@x.com', username: 'amrith', avatar_url: null, currency: 'INR' });
+    expect(await res.json()).toEqual({ id: USER_ID, email: 'a@x.com', username: 'amrith', avatar_url: null, currency: 'INR', country: null, locale: null, timezone: null });
     // No write: the row's updated_at is untouched.
     expect((await oneRow<{ updated_at: string }>('users', 'id = ?', USER_ID))?.updated_at).toBe('2026-01-01T00:00:00.000Z');
   });
@@ -77,13 +77,13 @@ describe('GET /me', () => {
   it('missing row: returns bare identity (nulls) and writes nothing', async () => {
     await testDb().prepare('DELETE FROM users WHERE id = ?').bind(USER_ID).run();
     const res = await call('/api/v1/me');
-    expect(await res.json()).toEqual({ id: USER_ID, email: null, username: null, avatar_url: null, currency: null });
+    expect(await res.json()).toEqual({ id: USER_ID, email: null, username: null, avatar_url: null, currency: null, country: null, locale: null, timezone: null });
     expect(await rowsOf('users')).toHaveLength(0);
   });
 
   it('a not yet onboarded account answers null profile fields but still reports its email', async () => {
     await testDb().prepare("UPDATE users SET email = 'new@x.com' WHERE id = ?").bind(USER_ID).run();
-    expect(await (await call('/api/v1/me')).json()).toEqual({ id: USER_ID, email: 'new@x.com', username: null, avatar_url: null, currency: null });
+    expect(await (await call('/api/v1/me')).json()).toEqual({ id: USER_ID, email: 'new@x.com', username: null, avatar_url: null, currency: null, country: null, locale: null, timezone: null });
   });
 
   it('R-03: never sends the welcome email, whatever the account state', async () => {
@@ -117,47 +117,234 @@ describe('PUT /me/profile', () => {
     expect(await created.json()).toMatchObject({ username: 'newbie', currency: 'INR' });
   });
 
-  it('422s with a FastAPI shape for a short username', async () => {
-    const res = await putProfile({ username: 'ab' });
+  it('422s with a FastAPI shape for an empty name', async () => {
+    const res = await putProfile({ username: '   ' });
     expect(res.status).toBe(422);
     expect(await res.json()).toEqual({
-      detail: [{ type: 'string_too_short', loc: ['body', 'username'], msg: 'String should have at least 3 characters' }],
+      detail: [{ type: 'string_too_short', loc: ['body', 'username'], msg: 'String should have at least 1 character' }],
     });
   });
 
-  describe('username (R-19)', () => {
-    it.each(['amrith_01', 'ABC', 'a'.repeat(20), '___'])('accepts %s', async (username) => {
-      expect((await putProfile({ username })).status).toBe(200);
-    });
-
-    it.each([
-      ['a space', 'am rith'],
-      ['an emoji', 'amrith\u{1F600}'],
-      ['a control character', 'amr\u0007ith'],
-      ['a newline', 'amr\nith'],
-      ['a dash', 'am-rith'],
-      ['a dot', 'amrith.x'],
-      ['non-ASCII letters', 'amrithé'],
-      ['21 characters', 'a'.repeat(21)],
-    ])('rejects %s with the validation error shape and stores nothing', async (_name, username) => {
+  describe('name', () => {
+    it.each(['a', 'amrith_01', 'José Álvarez', '山田太郎', 'Zoë O’Brien-Smith', 'Åsa 🙂', 'a'.repeat(40), '😀'.repeat(40)])('accepts %s', async (username) => {
       const res = await putProfile({ username });
-      expect(res.status).toBe(422);
-      // Length comes from the schema (FastAPI list), the charset from the service (a string naming the field).
-      expect(JSON.stringify(await res.json()).toLowerCase()).toContain('username');
-      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: null });
-    });
-
-    it('an older stored name that breaks the rules does not block other edits', async () => {
-      await testDb().prepare("UPDATE users SET username = 'old name' WHERE id = ?").bind(USER_ID).run();
-      expect((await putProfile({ username: 'old name', currency: 'USD' })).status).toBe(200);
-      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'old name', currency: 'USD' });
-      expect((await putProfile({ username: 'new name' })).status).toBe(422);
+      expect(res.status).toBe(200);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username });
     });
 
     it('trims surrounding whitespace before checking', async () => {
-      const res = await putProfile({ username: '  amrith_01  ' });
+      expect((await putProfile({ username: '  José Álvarez  ' })).status).toBe(200);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'José Álvarez' });
+    });
+
+    it.each([
+      ['41 characters', 'a'.repeat(41)],
+      ['41 emoji (counted as code points)', '😀'.repeat(41)],
+      ['a control character', 'amr\u0007ith'],
+      ['a newline', 'amr\nith'],
+      ['a tab', 'amr\tith'],
+      ['a line separator', 'amr ith'],
+      ['a huge string', 'a'.repeat(5000)],
+      ['a right-to-left override', `amrith${String.fromCodePoint(0x202e)}`],
+      ['a zero-width space', `am${String.fromCodePoint(0x200b)}rith`],
+      ['a byte order mark', `am${String.fromCodePoint(0xfeff)}rith`],
+      ['only a zero-width joiner', String.fromCodePoint(0x200d)],
+    ])('rejects %s with 422 and stores nothing', async (_name, username) => {
+      const res = await putProfile({ username });
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(await res.json())).toMatch(/username|Name/);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: null });
+    });
+
+    it('accepts a zero-width joiner inside an emoji sequence', async () => {
+      const username = `Mum ${['👩', '👧'].join(String.fromCodePoint(0x200d))}`;
+      expect((await putProfile({ username })).status).toBe(200);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username });
+    });
+
+    it('an older stored name that breaks the rules does not block other edits', async () => {
+      await testDb().prepare('UPDATE users SET username = ? WHERE id = ?').bind('a\u0007b', USER_ID).run();
+      expect((await putProfile({ username: 'a\u0007b', country: 'GB' })).status).toBe(200);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'a\u0007b', country: 'GB' });
+      expect((await putProfile({ username: 'c\u0007d' })).status).toBe(422);
+    });
+  });
+
+  describe('region (currency, country, locale, timezone)', () => {
+    const full = { username: 'José Álvarez', currency: 'GBP', country: 'GB', locale: 'en-GB', timezone: 'Europe/London' };
+
+    it('stores them, the zone in user_settings, and answers them back', async () => {
+      const res = await putProfile(full);
       expect(res.status).toBe(200);
-      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'amrith_01' });
+      expect(await res.json()).toMatchObject({ username: 'José Álvarez', currency: 'GBP', country: 'GB', locale: 'en-GB', timezone: 'Europe/London' });
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ currency: 'GBP', country: 'GB', locale: 'en-GB' });
+      expect(await oneRow('user_settings', 'user_id = ?', USER_ID)).toMatchObject({ timezone: 'Europe/London' });
+      expect(await (await call('/api/v1/me')).json()).toMatchObject({ country: 'GB', locale: 'en-GB', timezone: 'Europe/London' });
+    });
+
+    it('creates the settings row with the defaults (digests stay off) and changes only the zone on an existing row', async () => {
+      await putProfile(full);
+      expect(await oneRow('user_settings', 'user_id = ?', USER_ID)).toMatchObject({ weekly_email_enabled: 0, monthly_email_enabled: 0, reminder_time: '09:00' });
+      await testDb().prepare("UPDATE user_settings SET reminder_time = '18:30', weekly_email_enabled = 1 WHERE user_id = ?").bind(USER_ID).run();
+      await putProfile({ ...full, timezone: 'Asia/Tokyo' });
+      expect(await oneRow('user_settings', 'user_id = ?', USER_ID)).toMatchObject({ timezone: 'Asia/Tokyo', reminder_time: '18:30', weekly_email_enabled: 1 });
+      expect(await rowsOf('user_settings')).toHaveLength(1);
+    });
+
+    it('is atomic: when the zone cannot be stored, the name and region are not either', async () => {
+      const db = testDb();
+      await db.prepare("CREATE TRIGGER fail_zone_write BEFORE INSERT ON user_settings BEGIN SELECT RAISE(ABORT, 'zone write failed'); END").run();
+      try {
+        const res = await putProfile(full);
+        expect(res.status).toBe(500);
+      } finally {
+        await db.prepare('DROP TRIGGER fail_zone_write').run();
+      }
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: null, currency: 'INR', country: null, locale: null });
+      expect(await rowsOf('user_settings')).toHaveLength(0);
+      // The same request goes through once the zone can be written.
+      expect((await putProfile(full)).status).toBe(200);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'José Álvarez', country: 'GB' });
+    });
+
+    it('changing the zone re-plans open reminders in it, after the response', async () => {
+      await seedSettings({ timezone: 'Asia/Kolkata' });
+      const sentinel = '2000-01-01T00:00:00.000Z';
+      await testDb()
+        .prepare("INSERT INTO reminders (id, user_id, direction, title, due_date, anchor_day, timezone, next_fire_at) VALUES ('r1', ?, 'pay', 'Rent', '2035-06-10', 10, 'America/New_York', ?)")
+        .bind(USER_ID, sentinel)
+        .run();
+      const nextFire = async () => (await oneRow<{ next_fire_at: string | null }>('reminders', 'id = ?', 'r1'))?.next_fire_at;
+
+      // Saving the zone it already has re-plans nothing.
+      const same = makeCtx();
+      expect((await call('/api/v1/me/profile', { method: 'PUT', json: { ...full, timezone: 'Asia/Kolkata' }, env: makeEnv({ WRITE_LIMITER: undefined }) }, same.ctx)).status).toBe(200);
+      await same.flush();
+      expect(await nextFire()).toBe(sentinel);
+
+      const changed = makeCtx();
+      const res = await call('/api/v1/me/profile', { method: 'PUT', json: { ...full, timezone: 'America/New_York' }, env: makeEnv({ WRITE_LIMITER: undefined }) }, changed.ctx);
+      expect(res.status).toBe(200);
+      await changed.flush();
+      // Re-planned: the default lead days (3, 1, 0) at 09:00 on the reminder's own clock, 3 days before 10 June 2035 (New York is on summer time, UTC-4).
+      expect(await nextFire()).toBe('2035-06-07T13:00:00.000Z');
+    });
+
+    it('stores the locale in canonical form', async () => {
+      const res = await putProfile({ ...full, locale: 'en-gb' });
+      expect(await res.json()).toMatchObject({ locale: 'en-GB' });
+    });
+
+    it('keeps the stored region when the request does not send it', async () => {
+      await putProfile(full);
+      const res = await putProfile({ username: 'José Álvarez', currency: 'GBP' });
+      expect(await res.json()).toMatchObject({ country: 'GB', locale: 'en-GB', timezone: 'Europe/London' });
+      expect(await oneRow('user_settings', 'user_id = ?', USER_ID)).toMatchObject({ timezone: 'Europe/London' });
+    });
+
+    it('keeps the default currency for a client that omits it', async () => {
+      expect(await (await putProfile({ username: 'amrith' })).json()).toMatchObject({ currency: 'INR', country: null, locale: null, timezone: null });
+    });
+
+    it.each([
+      ['an unknown currency', { currency: 'ZZZ' }],
+      ['a lower-case currency', { currency: 'usd' }],
+      ['an unknown country', { country: 'ZZ' }],
+      ['a lower-case country', { country: 'gb' }],
+      ['an unknown time zone', { timezone: 'Mars/Olympus' }],
+      ['a malformed locale', { locale: 'not a locale' }],
+      ['a locale that is too long', { locale: `en-${'x'.repeat(40)}` }],
+    ])('rejects %s with 422 and stores nothing', async (_name, patch) => {
+      const res = await putProfile({ username: 'amrith', ...patch });
+      expect(res.status).toBe(422);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: null, country: null, locale: null });
+      expect(await rowsOf('user_settings')).toHaveLength(0);
+    });
+
+    it('a stored value that is not on the lists does not block other edits', async () => {
+      await testDb().prepare("UPDATE users SET username = 'amrith', currency = 'XXX', country = 'ZZ' WHERE id = ?").bind(USER_ID).run();
+      expect((await putProfile({ username: 'amrith', currency: 'XXX', country: 'ZZ' })).status).toBe(200);
+      expect((await putProfile({ username: 'amrith', currency: 'XXX', country: 'IN' })).status).toBe(200);
+    });
+
+    it.each(['JPY', 'KWD'])('accepts a currency with other minor units (%s) at setup', async (currency) => {
+      expect((await putProfile({ username: 'amrith', currency })).status).toBe(200);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ currency });
+    });
+  });
+
+  describe('currency is set once, at setup', () => {
+    const CHANGED = { detail: "Currency can't be changed after setup." };
+
+    it('the first save (no username yet) sets any valid currency', async () => {
+      const res = await putProfile({ username: 'amrith', currency: 'GBP' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ currency: 'GBP' });
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ currency: 'GBP' });
+    });
+
+    it('resending the same currency later is accepted (installed app versions do)', async () => {
+      await putProfile({ username: 'amrith', currency: 'GBP' });
+      const res = await putProfile({ username: 'amrith2', currency: 'GBP', country: 'IE' });
+      expect(res.status).toBe(200);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'amrith2', currency: 'GBP', country: 'IE' });
+    });
+
+    it('a different currency after setup is refused with 422 and nothing changes', async () => {
+      await putProfile({ username: 'amrith', currency: 'GBP', country: 'GB' });
+      const res = await putProfile({ username: 'renamed', currency: 'USD', country: 'US' });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toEqual(CHANGED);
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'amrith', currency: 'GBP', country: 'GB' });
+    });
+
+    it('a different currency is refused even when it is not a valid code (the same message, nothing leaks about the list)', async () => {
+      await putProfile({ username: 'amrith', currency: 'GBP' });
+      const res = await putProfile({ username: 'amrith', currency: 'ZZZ' });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toEqual(CHANGED);
+    });
+
+    it('omitting it keeps the stored one, including for an old-client style save of name only', async () => {
+      await putProfile({ username: 'amrith', currency: 'JPY', country: 'JP' });
+      for (const body of [{ username: 'amrith2' }, { username: 'amrith3', currency: null }, { username: 'amrith4', country: 'US', timezone: 'America/New_York' }]) {
+        expect((await putProfile(body)).status).toBe(200);
+      }
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ username: 'amrith4', currency: 'JPY', country: 'US' });
+      expect(await (await call('/api/v1/me')).json()).toMatchObject({ currency: 'JPY' });
+    });
+
+    it('an account that has no row yet and omits it gets the column default', async () => {
+      await testDb().prepare('DELETE FROM users').run();
+      expect(await (await putProfile({ username: 'newbie' })).json()).toMatchObject({ currency: 'INR' });
+    });
+
+    it('two saves at once with different currencies store exactly one, and each answer shows what is stored', async () => {
+      const [a, b] = await Promise.all([
+        putProfile({ username: 'amrith', currency: 'GBP' }),
+        putProfile({ username: 'amrith', currency: 'USD' }),
+      ]);
+      const stored = (await oneRow<{ currency: string }>('users', 'id = ?', USER_ID))?.currency;
+      expect(['GBP', 'USD']).toContain(stored);
+      for (const res of [a, b]) {
+        expect([200, 422]).toContain(res.status);
+        if (res.status === 200) expect(await res.json()).toMatchObject({ currency: stored });
+      }
+      expect([a.status, b.status]).toContain(200);
+    });
+
+    it('the write itself keeps a stored currency when a stale check let a different one through', async () => {
+      const { upsertProfile } = await import('../src/features/user-profile/repository');
+      const base = { userId: USER_ID, username: 'amrith', avatarUrl: null, country: null, locale: null, timezone: null };
+      expect((await upsertProfile(testDb(), { ...base, currency: 'GBP' })).currency).toBe('GBP');
+      expect((await upsertProfile(testDb(), { ...base, currency: 'USD' })).currency).toBe('GBP');
+      expect(await oneRow('users', 'id = ?', USER_ID)).toMatchObject({ currency: 'GBP' });
+    });
+
+    it('an onboarded account that kept the default currency cannot change it either', async () => {
+      await testDb().prepare("UPDATE users SET username = 'amrith' WHERE id = ?").bind(USER_ID).run();
+      expect((await putProfile({ username: 'amrith', currency: 'INR' })).status).toBe(200);
+      expect((await putProfile({ username: 'amrith', currency: 'USD' })).status).toBe(422);
     });
   });
 
@@ -238,7 +425,7 @@ describe('PUT /me/profile', () => {
     });
 
     it('is not sent when the save is rejected', async () => {
-      await save('no spaces allowed');
+      await save('a'.repeat(41));
       expect(stub.find('POST', '/v3/smtp/email')).toHaveLength(0);
     });
 
@@ -670,6 +857,15 @@ describe('POST /profile/avatar/from-url (S1)', () => {
     expect(fetched?.url.href).toBe(GOOD_URL);
   });
 
+  it('accepts a Google profile photo (lh3.googleusercontent.com) served as JPEG', async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, ...new Array<number>(64).fill(0)]);
+    stub.on('GET', '/a/', () => new Response(jpeg, { headers: { 'content-type': 'image/jpeg' } }));
+    const res = await post('https://lh3.googleusercontent.com/a/ACg8ocExample=s96-c');
+    expect(res.status).toBe(200);
+    expect((await res.json<{ avatar_url: string }>()).avatar_url).toMatch(new RegExp(`/media/avatars/${USER_ID}/avatar\\.jpg\\?v=\\d+$`));
+    expect(stub.calls.find((c) => c.url.host === 'lh3.googleusercontent.com')?.url.pathname).toBe('/a/ACg8ocExample=s96-c');
+  });
+
   it.each([
     'http://169.254.169.254/latest/meta-data/',
     'http://localhost/avatar.png',
@@ -681,6 +877,9 @@ describe('POST /profile/avatar/from-url (S1)', () => {
     'https://api.dicebear.com@evil.example.com/x.png',
     'https://user:pw@api.dicebear.com/x.png',
     'https://api.dicebear.com:8443/x.png',
+    'https://lh3.googleusercontent.com/d/someone-elses-album-photo',
+    'https://lh3.googleusercontent.com/ab/x',
+    'https://lh3.googleusercontent.com/',
     'http://api.dicebear.com/x.png',
     'ftp://api.dicebear.com/x.png',
     'file:///etc/passwd',
@@ -723,5 +922,14 @@ describe('validateAvatarUrl', () => {
     expect(validateAvatarUrl(' https://API.dicebear.com:443/x.png ', ['api.dicebear.com'])).toBe('https://api.dicebear.com/x.png');
     expect(() => validateAvatarUrl('https://cdn.example.com/x.png', ['api.dicebear.com'])).toThrow();
     expect(validateAvatarUrl('https://CDN.example.com/x.png', ['cdn.example.com'])).toContain('cdn.example.com');
+  });
+
+  it('only takes profile-photo paths (/a/ and /a-/) from the Google image host', () => {
+    const hosts = ['lh3.googleusercontent.com'];
+    expect(validateAvatarUrl('https://lh3.googleusercontent.com/a/ACg8oc=s96-c', hosts)).toContain('/a/ACg8oc');
+    expect(validateAvatarUrl('https://lh3.googleusercontent.com/a-/AOh14G=s96-c', hosts)).toContain('/a-/AOh14G');
+    expect(() => validateAvatarUrl('https://lh3.googleusercontent.com/d/abc', hosts)).toThrow();
+    expect(() => validateAvatarUrl('https://lh3.googleusercontent.com/a', hosts)).toThrow();
+    expect(() => validateAvatarUrl('https://lh3.googleusercontent.com/x/../a/abc', hosts)).not.toThrow(); // normalised to /a/abc by URL
   });
 });

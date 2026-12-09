@@ -1,3 +1,6 @@
+import { setTimezoneChosenManually } from "@/lib/profile/timezoneChoiceMmkv";
+import { useCurrentUserStore } from "@/stores/currentUserStore";
+import { resetMockMmkv } from "@/test-utils/mockMmkv";
 import { createTestQueryClient } from "@/test-utils/testQueryClient";
 
 import { mapDto, mapPatchToDto } from "../api/settingsApi";
@@ -14,6 +17,9 @@ import {
   resetDeviceTimezoneAttempts,
   syncDeviceTimezone,
 } from "../utils/syncDeviceTimezone";
+import { recordTimezoneChoice } from "../utils/timezoneChoice";
+
+jest.mock("react-native-mmkv", () => jest.requireActual("@/test-utils/mockMmkv"));
 
 jest.mock("@/lib/api/dimeApi", () => ({
   dimeApi: { get: jest.fn(), patch: jest.fn() },
@@ -246,6 +252,17 @@ describe("reminder settings: draft diffing", () => {
   });
 });
 
+const profileOf = (id: string, username: string | null) => ({
+  id,
+  email: `${id}@example.com`,
+  username,
+  avatar_url: null,
+  currency: "INR",
+  country: "IN",
+  locale: "en-IN",
+  timezone: null,
+});
+
 describe("syncDeviceTimezone (at launch)", () => {
   const patch = jest.mocked(
     jest.requireMock("@/lib/api/dimeApi").dimeApi.patch as jest.Mock,
@@ -253,12 +270,14 @@ describe("syncDeviceTimezone (at launch)", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resetMockMmkv();
     resetDeviceTimezoneAttempts();
     mockTimezone.value = "Asia/Kolkata";
     patch.mockResolvedValue({ data: {} });
+    useCurrentUserStore.getState().setProfile(profileOf("u1", "Asha"));
   });
 
-  it("tells the server when the device is somewhere else", async () => {
+  it("follows the device when the user never picked a zone", async () => {
     const queryClient = createTestQueryClient();
     queryClient.setQueryData(settingsQueryKeys.user("u1"), {
       ...DEFAULT_USER_SETTINGS,
@@ -271,9 +290,52 @@ describe("syncDeviceTimezone (at launch)", () => {
     ).toBe("Asia/Kolkata");
   });
 
-  it("sets it the first time (the server has none)", async () => {
-    await syncDeviceTimezone(createTestQueryClient(), "u1", { timezone: null });
+  it("leaves a zone the user picked alone, even when the device is somewhere else", async () => {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(settingsQueryKeys.user("u1"), {
+      ...DEFAULT_USER_SETTINGS,
+      timezone: "UTC",
+    });
+    recordTimezoneChoice("u1", "UTC");
+    await syncDeviceTimezone(queryClient, "u1", { timezone: "UTC" });
+    expect(patch).not.toHaveBeenCalled();
+    expect(
+      queryClient.getQueryData<UserSettings>(settingsQueryKeys.user("u1"))?.timezone,
+    ).toBe("UTC");
+  });
+
+  it("follows the device again once the user picks the device's own zone", async () => {
+    recordTimezoneChoice("u1", "UTC");
+    recordTimezoneChoice("u1", "Asia/Kolkata");
+    await syncDeviceTimezone(createTestQueryClient(), "u1", { timezone: "UTC" });
+    expect(patch).toHaveBeenCalledWith("/api/v1/me/settings", { timezone: "Asia/Kolkata" });
+  });
+
+  it("keeps the pick per user", async () => {
+    setTimezoneChosenManually("u2", true);
+    await syncDeviceTimezone(createTestQueryClient(), "u1", { timezone: "UTC" });
     expect(patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits while the user has no name yet (profile setup is open)", async () => {
+    useCurrentUserStore.getState().setProfile(profileOf("u1", null));
+    await syncDeviceTimezone(createTestQueryClient(), "u1", { timezone: null });
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("does nothing for a profile of another account", async () => {
+    await syncDeviceTimezone(createTestQueryClient(), "u9", { timezone: null });
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("sets it the first time (the server has none)", async () => {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(settingsQueryKeys.user("u1"), DEFAULT_USER_SETTINGS);
+    await syncDeviceTimezone(queryClient, "u1", { timezone: null });
+    expect(patch).toHaveBeenCalledWith("/api/v1/me/settings", { timezone: "Asia/Kolkata" });
+    expect(
+      queryClient.getQueryData<UserSettings>(settingsQueryKeys.user("u1"))?.timezone,
+    ).toBe("Asia/Kolkata");
   });
 
   it("does nothing when the server already has it", async () => {
@@ -300,7 +362,7 @@ describe("syncDeviceTimezone (at launch)", () => {
       throw new Error("boom");
     });
     await expect(
-      syncDeviceTimezone(createTestQueryClient(), "u2", { timezone: null }),
+      syncDeviceTimezone(createTestQueryClient(), "u1", { timezone: null }),
     ).resolves.toBeUndefined();
   });
 });

@@ -1,9 +1,14 @@
 /**
  * Currency of the Welcome reel's story, taken from the device locale. Scoped to the reel on purpose:
- * the app-wide currency work comes later and replaces this. No native module (the app ships by
- * OTA, so no expo-localization): the locale comes from React Native and `Intl`.
+ * it only knows five currencies and scales its rupee story to them. The locale helpers are shared
+ * with profile setup (`@/lib/region`).
  */
-import { I18nManager } from "react-native";
+import {
+  FALLBACK_LOCALE,
+  getDeviceLocale,
+  normalizeLocale,
+  regionOfLocale,
+} from "@/lib/region";
 
 export type ReelCurrency = "INR" | "USD" | "EUR" | "GBP" | "JPY";
 
@@ -13,7 +18,6 @@ export type ReelMoney = {
   currency: ReelCurrency;
 };
 
-const FALLBACK_LOCALE = "en-IN";
 const FALLBACK_CURRENCY: ReelCurrency = "USD";
 
 /** The story is written in rupees; each currency scales it to a believable local size. */
@@ -48,24 +52,6 @@ const EURO_REGIONS: ReadonlySet<string> = new Set([
   "MT", "NL", "PT", "SK", "SI", "ES", "AD", "MC", "SM", "VA",
 ]);
 
-/** "en_GB" -> "en-GB"; drops POSIX-style "@calendar=..." and ".UTF-8" suffixes and Android script tags ("sr_RS_#Latn"). Empty when unusable. */
-export function normalizeLocale(raw: string | null | undefined): string {
-  if (typeof raw !== "string") {
-    return "";
-  }
-  return raw
-    .trim()
-    .replace(/[@.].*$/, "")
-    .replace(/_/g, "-")
-    .replace(/-#.*$/, "");
-}
-
-/** The region subtag ("GB" in "en-GB", "CN" in "zh-Hans-CN"), if the locale has one. */
-export function regionOfLocale(locale: string): string | undefined {
-  const parts = normalizeLocale(locale).split("-").slice(1);
-  return parts.find((part) => /^[A-Za-z]{2}$/.test(part))?.toUpperCase();
-}
-
 export function currencyForRegion(region: string | undefined): ReelCurrency {
   switch (region) {
     case "IN":
@@ -85,25 +71,6 @@ export function currencyForRegion(region: string | undefined): ReelCurrency {
 export function resolveReelMoney(rawLocale: string | null | undefined): ReelMoney {
   const locale = normalizeLocale(rawLocale) || FALLBACK_LOCALE;
   return { locale, currency: currencyForRegion(regionOfLocale(locale)) };
-}
-
-/** The one place that asks the device: RN's locale, then `Intl`, then en-IN. */
-export function getDeviceLocale(): string {
-  const sources: (() => string | null | undefined)[] = [
-    () => I18nManager.getConstants().localeIdentifier,
-    () => new Intl.NumberFormat().resolvedOptions().locale,
-  ];
-  for (const read of sources) {
-    try {
-      const locale = normalizeLocale(read());
-      if (locale) {
-        return locale;
-      }
-    } catch {
-      // Try the next source.
-    }
-  }
-  return FALLBACK_LOCALE;
 }
 
 export function getDeviceReelMoney(): ReelMoney {
