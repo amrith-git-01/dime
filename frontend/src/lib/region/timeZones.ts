@@ -167,7 +167,8 @@ function computeOffsetLabel(id: string, at: Date): string {
     if (!part) {
       return "";
     }
-    const offset = part.replace(/^GMT/, "UTC");
+    // ICU builds differ: some say "GMT" for zero, others "GMT+0".
+    const offset = part.replace(/^GMT/, "UTC").replace(/^UTC[+-]0(:00)?$/, "UTC");
     return /^UTC([+-]\d{1,2}(:\d{2})?)?$/.test(offset) ? offset : "";
   } catch {
     return "";
