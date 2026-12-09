@@ -20,7 +20,7 @@
     "SIGNED_URL_TTL_SECONDS": "21600",
     "MAX_RECEIPT_UPLOAD_BYTES": "10485760",
     "MAX_VOICE_UPLOAD_BYTES": "15728640",
-    "AVATAR_URL_ALLOWED_HOSTS": "api.dicebear.com",
+    "AVATAR_URL_ALLOWED_HOSTS": "api.dicebear.com,lh3.googleusercontent.com",
     "CORS_ORIGINS": "",
     "AI_BASE_URL": "https://api.deepseek.com/chat/completions",
     "AI_MODEL": "deepseek-v4-flash",

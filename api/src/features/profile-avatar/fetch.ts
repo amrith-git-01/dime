@@ -6,8 +6,16 @@ const FETCH_TIMEOUT_MS = 10_000;
 const USER_AGENT = 'DimeAvatarFetcher/1.0';
 
 /**
- * S1 (SSRF): the URL must be https, on the host allowlist, credential-free and on the default
- * port. Returns the normalized URL: the exact string that was validated is the one fetched, so
+ * Hosts that serve more than avatars: only these path prefixes are fetched from them. Google's image host also serves other
+ * users' photos and albums; profile pictures live under `/a/` (and `/a-/` for older ones).
+ */
+const HOST_PATH_PREFIXES: Readonly<Record<string, readonly string[]>> = {
+  'lh3.googleusercontent.com': ['/a/', '/a-/'],
+};
+
+/**
+ * S1 (SSRF): the URL must be https, on the host allowlist (and on a path that host is allowed for),
+ * credential-free and on the default port. Returns the normalized URL: the exact string that was validated is the one fetched, so
  * there is no parser differential between the check and the request.
  */
 export function validateAvatarUrl(imageUrl: string, allowedHosts: readonly string[]): string {
@@ -26,6 +34,10 @@ export function validateAvatarUrl(imageUrl: string, allowedHosts: readonly strin
     url.password !== '' ||
     (url.port !== '' && url.port !== '443')
   ) {
+    throw new BadRequestError('Image URL is not allowed.');
+  }
+  const prefixes = HOST_PATH_PREFIXES[url.hostname.toLowerCase()];
+  if (prefixes && !prefixes.some((prefix) => url.pathname.startsWith(prefix))) {
     throw new BadRequestError('Image URL is not allowed.');
   }
   return url.href;

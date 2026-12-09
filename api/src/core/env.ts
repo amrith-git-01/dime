@@ -54,7 +54,7 @@ const configSchema = z.object({
   MAX_RECEIPT_UPLOAD_BYTES: int(10 * 1024 * 1024),
   MAX_VOICE_UPLOAD_BYTES: int(15 * 1024 * 1024),
   SIGNED_URL_TTL_SECONDS: int(6 * 60 * 60),
-  AVATAR_URL_ALLOWED_HOSTS: csv(['api.dicebear.com']),
+  AVATAR_URL_ALLOWED_HOSTS: csv(['api.dicebear.com', 'lh3.googleusercontent.com']),
   CORS_ORIGINS: csv([]),
 
   DEEPSEEK_API_KEY: z.string().optional(),

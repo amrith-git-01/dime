@@ -26,20 +26,26 @@ export async function fetchTimezone(db: Db, userId: string): Promise<string | nu
   return row?.timezone || null;
 }
 
+/**
+ * The columns and values of a new settings row: the defaults plus `overrides`. `card_layouts` is stored as JSON text (NULL = nothing
+ * rearranged) and `reminder_default_lead_days` is JSON text too (a ready string from the service, else the default list).
+ */
+function newRowValues(overrides: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...overrides,
+    card_layouts: overrides['card_layouts'] ?? null,
+    reminder_default_lead_days: overrides['reminder_default_lead_days'] ?? JSON.stringify(DEFAULT_SETTINGS.reminder_default_lead_days),
+  };
+}
+
 /** Insert a row (defaults + overrides). Race-safe: returns null if another request created it first. */
 export async function insertDefaults(
   db: Db,
   userId: string,
   overrides: Record<string, unknown> = {},
 ): Promise<SettingsRow | null> {
-  // `card_layouts` is stored as JSON text (NULL = nothing rearranged); a caller passes it as a ready string.
-  // `reminder_default_lead_days` is JSON text too (a ready string from the service, else the default list).
-  const values: Record<string, unknown> = {
-    ...DEFAULT_SETTINGS,
-    ...overrides,
-    card_layouts: overrides['card_layouts'] ?? null,
-    reminder_default_lead_days: overrides['reminder_default_lead_days'] ?? JSON.stringify(DEFAULT_SETTINGS.reminder_default_lead_days),
-  };
+  const values = newRowValues(overrides);
   const columns = Object.keys(values);
   const now = nowIso();
   const row = await first<SettingsRow>(
@@ -51,6 +57,23 @@ export async function insertDefaults(
     [userId, ...columns.map((c) => param(values[c])), now, now],
   );
   return row ? toSettingsRow(row) : null;
+}
+
+/**
+ * Statement (for a `db.batch`) that stores the user's timezone: creates the settings row with the defaults when there is none,
+ * else changes only the zone. Used by the profile save, so the zone lands in the same transaction as the profile.
+ */
+export function upsertTimezoneStatement(db: Db, userId: string, timezone: string): D1PreparedStatement {
+  const values = newRowValues({ timezone });
+  const columns = Object.keys(values);
+  const now = nowIso();
+  return db
+    .prepare(
+      `INSERT INTO user_settings (user_id, ${columns.join(', ')}, created_at, updated_at)
+       VALUES (?, ${columns.map(() => '?').join(', ')}, ?, ?)
+       ON CONFLICT (user_id) DO UPDATE SET timezone = excluded.timezone, updated_at = excluded.updated_at`,
+    )
+    .bind(userId, ...columns.map((c) => param(values[c])), now, now);
 }
 
 /**
