@@ -12,6 +12,7 @@ import { useNotificationsRealtimeSync } from "@/features/notifications/hooks/use
 import { useTransactionsRealtimeSync } from "@/features/transactions/hooks/useTransactionsRealtimeSync";
 import AuthScreen from "@/screens/auth/AuthScreen";
 import ProfileSetupScreen from "@/screens/onboarding/ProfileSetupScreen";
+import RegionPickerScreen, { REGION_PICKER_TITLES } from "@/screens/region/RegionPickerScreen";
 import { useAuthSessionStore } from "@/stores/authSessionStore";
 import { useCurrentUserStore } from "@/stores/currentUserStore";
 import { useGoogleAuthGate } from "@/stores/googleAuthGate";
@@ -24,6 +25,7 @@ import {
   type ProfileKnowledge,
   type SignInKnowledge,
 } from "./resolveRootAppRoute";
+import { stackScreenOptions } from "./stackScreenOptions";
 import { createThemedStyles, useTheme } from "@/theme";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -101,6 +103,7 @@ function useSignInKnowledge(userId: string | undefined): SignInKnowledge {
 
 export default function RootNavigator() {
   const styles = useStyles();
+  const { colors } = useTheme();
   const { setContentReady, markShellReady } = useSplashReveal();
   const profileUserId = useAuthSessionStore((s) => s.userId);
   const signedIn = profileUserId !== undefined;
@@ -165,11 +168,25 @@ export default function RootNavigator() {
         ) : route === "auth" ? (
           <Stack.Screen name="Auth" component={AuthScreen} />
         ) : route === "setup" ? (
-          <Stack.Screen
-            name="ProfileSetup"
-            component={ProfileSetupScreen}
-            options={{ gestureEnabled: false }}
-          />
+          <>
+            <Stack.Screen
+              name="ProfileSetup"
+              component={ProfileSetupScreen}
+              options={{ gestureEnabled: false }}
+            />
+            {/* The Country / Currency / Time zone pages: pushed over the form with the app's
+                standard slide and header (the root's fade is for switching between roots). */}
+            <Stack.Screen
+              name="RegionPicker"
+              component={RegionPickerScreen}
+              options={({ route: pickerRoute }) => ({
+                ...stackScreenOptions,
+                animation: "default",
+                title: REGION_PICKER_TITLES[pickerRoute.params.kind],
+                contentStyle: { backgroundColor: colors.paper },
+              })}
+            />
+          </>
         ) : (
           <Stack.Screen name="Main" component={MainStackNavigator} />
         )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Image,
   Pressable,
@@ -7,7 +7,15 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import {
+  KeyboardAvoidingView,
+  useReanimatedKeyboardAnimation,
+} from "react-native-keyboard-controller";
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StackScreenShell } from "@/components/layout/StackScreenShell";
@@ -19,6 +27,7 @@ import { SPLASH_WORDMARK_ASPECT } from "@/constants/splash";
 import { RegionFields, SetupHomePreview } from "@/features/profile/components";
 import { NAME_MAX_LENGTH } from "@/features/profile/utils/validateName";
 import { useKeyboardVisible } from "@/hooks/useKeyboardVisible";
+import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { createThemedStyles, useTheme } from "@/theme";
 
 import { useProfileSetupScreenModel } from "./useProfileSetupScreenModel";
@@ -27,7 +36,17 @@ const wordmark = require("../../../assets/images/splash-wordmark.png");
 
 /** Wordmark width; its height follows the PNG's aspect so the mark sits flush with the text edge (as on Welcome). */
 const WORDMARK_WIDTH = 84;
+const WORDMARK_HEIGHT = WORDMARK_WIDTH / SPLASH_WORDMARK_ASPECT;
 const PANEL_BOTTOM_PADDING = 20;
+/**
+ * The preview card plus its caption at 100% text scale, until it has been measured: close enough
+ * that the panel does not jump when the real height arrives.
+ */
+const PREVIEW_HEIGHT_ESTIMATE = 236;
+/** Space between the wordmark and the preview. */
+const PREVIEW_TOP_GAP = spacing.md;
+/** With reduced motion the panel switches at once, half way through the keyboard's slide. */
+const REDUCED_MOTION_STEP = 0.5;
 /** The tinted panel is about this share of the screen, like Welcome's but shorter. */
 const PANEL_HEIGHT_SHARE = 0.4;
 /** From this system text scale up, the preview is dropped so the form and the button keep the room. */
@@ -41,19 +60,72 @@ export default function ProfileSetupScreen() {
   const insets = useSafeAreaInsets();
   const { height: windowHeight, fontScale } = useWindowDimensions();
   const keyboardVisible = useKeyboardVisible();
+  const reduceMotion = useReduceMotion();
+  // 0 with the keyboard down, 1 with it up, moving with the keyboard's own slide on the UI thread.
+  const { progress: keyboardProgress } = useReanimatedKeyboardAnimation();
   const scrollRef = useRef<ScrollView>(null);
+  /** The preview's own height (it does not change while the panel shrinks around it). */
+  const [previewHeight, setPreviewHeight] = useState(PREVIEW_HEIGHT_ESTIMATE);
 
-  // Typing the name, or a text scale so large the preview would crowd the form: the panel
-  // gives up its card and keeps only the logo, so the field and the button stay on screen.
-  const collapsed = keyboardVisible || fontScale >= COLLAPSE_FONT_SCALE;
+  // A text scale so large the preview would crowd the form: the panel keeps only the logo for good,
+  // so the field and the button stay on screen. Typing the name does the same, but animated.
+  const fontCollapsed = fontScale >= COLLAPSE_FONT_SCALE;
 
-  // When the panel opens again (keyboard closed), start from the top: the form scrolled while the
-  // panel was collapsed, and keeping that offset would leave the headline under the panel.
+  // The panel is the logo alone (collapsed) or the logo and the preview (expanded: about 40% of the
+  // screen, or taller when the preview needs it).
+  const collapsedHeight = insets.top + spacing.lg + WORDMARK_HEIGHT + PANEL_BOTTOM_PADDING;
+  const previewBlock = PREVIEW_TOP_GAP + previewHeight;
+  const expandedHeight = fontCollapsed
+    ? collapsedHeight
+    : Math.max(windowHeight * PANEL_HEIGHT_SHARE, collapsedHeight + previewBlock);
+  // The preview sits in the middle of the room under the logo, as it did when the panel was static.
+  const previewOffset = Math.max(0, (expandedHeight - collapsedHeight - previewBlock) / 2);
+  const footerRestPadding = Math.max(insets.bottom, spacing.lg);
+
+  // How collapsed the panel is, 0..1: the keyboard's own progress; a step for reduced motion.
+  const panelStyle = useAnimatedStyle(() => {
+    const t = fontCollapsed
+      ? 1
+      : reduceMotion
+        ? keyboardProgress.value >= REDUCED_MOTION_STEP
+          ? 1
+          : 0
+        : keyboardProgress.value;
+    return {
+      height: interpolate(t, [0, 1], [expandedHeight, collapsedHeight], Extrapolation.CLAMP),
+    };
+  });
+  // The card is gone before the shrinking panel could clip it, and shrinks a little on the way.
+  const previewStyle = useAnimatedStyle(() => {
+    const t = reduceMotion
+      ? keyboardProgress.value >= REDUCED_MOTION_STEP
+        ? 1
+        : 0
+      : keyboardProgress.value;
+    return {
+      opacity: interpolate(t, [0, 0.6], [1, 0], Extrapolation.CLAMP),
+      transform: [{ scale: interpolate(t, [0, 1], [1, 0.94], Extrapolation.CLAMP) }],
+    };
+  });
+  // The button keeps its distance from the bottom edge, then from the keyboard, without a jump.
+  const footerStyle = useAnimatedStyle(() => {
+    const t = reduceMotion
+      ? keyboardProgress.value >= REDUCED_MOTION_STEP
+        ? 1
+        : 0
+      : keyboardProgress.value;
+    return {
+      paddingBottom: interpolate(t, [0, 1], [footerRestPadding, spacing.md], Extrapolation.CLAMP),
+    };
+  });
+
+  // When the keyboard goes down the panel grows again: start the form from the top, because it may
+  // have scrolled while the panel was small, and that offset would hide the headline.
   useEffect(() => {
-    if (!collapsed) {
+    if (!keyboardVisible) {
       scrollRef.current?.scrollTo({ y: 0, animated: false });
     }
-  }, [collapsed]);
+  }, [keyboardVisible]);
 
   // A name error must be seen, wherever the form was scrolled to.
   useEffect(() => {
@@ -68,12 +140,8 @@ export default function ProfileSetupScreen() {
       contentContainerStyle={styles.shellContent}
     >
       <KeyboardAvoidingView behavior="padding" style={styles.screen}>
-        <View
-          style={[
-            styles.panel,
-            { paddingTop: insets.top + spacing.lg },
-            !collapsed && { minHeight: windowHeight * PANEL_HEIGHT_SHARE },
-          ]}
+        <Animated.View
+          style={[styles.panel, { paddingTop: insets.top + spacing.lg }, panelStyle]}
         >
           <Image
             source={wordmark}
@@ -84,8 +152,21 @@ export default function ProfileSetupScreen() {
             accessibilityLabel="Dime"
             resizeMode="contain"
           />
-          {collapsed ? null : (
-            <View style={styles.previewRegion}>
+          {fontCollapsed ? null : (
+            <Animated.View
+              onLayout={(event) =>
+                setPreviewHeight(Math.ceil(event.nativeEvent.layout.height))
+              }
+              // Out of reach of touch and screen readers while the keyboard has the panel collapsed.
+              pointerEvents={keyboardVisible ? "none" : "auto"}
+              accessibilityElementsHidden={keyboardVisible}
+              importantForAccessibility={keyboardVisible ? "no-hide-descendants" : "auto"}
+              style={[
+                styles.previewRegion,
+                { marginTop: PREVIEW_TOP_GAP + previewOffset },
+                previewStyle,
+              ]}
+            >
               <SetupHomePreview
                 avatarUrl={model.avatarUrl}
                 name={model.username}
@@ -97,9 +178,9 @@ export default function ProfileSetupScreen() {
               <Text style={styles.caption} maxFontSizeMultiplier={1.3}>
                 This is how Dime will look
               </Text>
-            </View>
+            </Animated.View>
           )}
-        </View>
+        </Animated.View>
 
         {/* Scrolls when the text is so large that the form no longer fits; the button below never does. */}
         <ScrollView
@@ -140,6 +221,7 @@ export default function ProfileSetupScreen() {
           />
 
           <RegionFields
+            origin="ProfileSetup"
             country={model.country}
             currency={model.currency}
             timeZone={model.timeZone}
@@ -150,16 +232,7 @@ export default function ProfileSetupScreen() {
           />
         </ScrollView>
 
-        <View
-          style={[
-            styles.footer,
-            {
-              paddingBottom: keyboardVisible
-                ? spacing.md
-                : Math.max(insets.bottom, spacing.lg),
-            },
-          ]}
-        >
+        <Animated.View style={[styles.footer, footerStyle]}>
           <FormError message={model.saveError} style={styles.errorText} />
           <Button
             title="Start using Dime"
@@ -179,7 +252,7 @@ export default function ProfileSetupScreen() {
           >
             <Text style={styles.signOutText}>Not you? Sign out</Text>
           </Pressable>
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
 
       <ConfirmModal
@@ -204,6 +277,7 @@ const useStyles = createThemedStyles(({ colors }) => ({
   // The same soft accent-tinted panel as Welcome, shorter; holds the wordmark and the preview.
   panel: {
     flexShrink: 0,
+    overflow: "hidden",
     paddingHorizontal: spacing.xl,
     paddingBottom: PANEL_BOTTOM_PADDING,
     backgroundColor: colors.accentTint,
@@ -212,13 +286,13 @@ const useStyles = createThemedStyles(({ colors }) => ({
   },
   wordmark: {
     width: WORDMARK_WIDTH,
-    height: WORDMARK_WIDTH / SPLASH_WORDMARK_ASPECT,
+    height: WORDMARK_HEIGHT,
   },
+  // Laid out at its full size whatever the panel's height; the panel clips it as it shrinks.
   previewRegion: {
-    flex: 1,
-    justifyContent: "center",
+    flexShrink: 0,
     gap: spacing.sm,
-    paddingTop: spacing.md,
+    transformOrigin: "top",
   },
   caption: {
     fontFamily: fontFamilies.regular,

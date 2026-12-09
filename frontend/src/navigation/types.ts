@@ -36,10 +36,34 @@ export type MainTabParamList = {
   Insights: undefined;
 };
 
+/** What a region picker page chooses between. */
+export type RegionPickerKind = "country" | "currency" | "timeZone";
+
+/** The form a picker page returns to (it is a screen of the same stack). */
+export type RegionPickerOrigin = "ProfileSetup" | "SettingsAccount";
+
+export type RegionPickerParams = {
+  kind: RegionPickerKind;
+  /** The current value (country code, currency code, zone id): its row is checked and shown first. */
+  selected: string;
+  origin: RegionPickerOrigin;
+};
+
+/** A choice handed back to the form that opened the picker; the form applies it once and clears it. */
+export type RegionPick = {
+  kind: RegionPickerKind;
+  value: string;
+  /** Tells two picks of the same value apart, so each one is applied. */
+  nonce: number;
+};
+
+/** Params of the screens that host the region fields (profile setup, Settings -> Account). */
+export type RegionReturnParams = { regionPick?: RegionPick } | undefined;
+
 export type MainStackParamList = {
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
   Settings: undefined;
-  SettingsAccount: undefined;
+  SettingsAccount: RegionReturnParams;
   SettingsEmail: undefined;
   SettingsFeedback: undefined;
   SettingsHaptic: undefined;
@@ -50,6 +74,8 @@ export type MainStackParamList = {
   SettingsTours: undefined;
   SettingsBrokeReports: undefined;
   Notifications: undefined;
+  /** Country / Currency / Time zone list, opened from Settings -> Account; returns the choice to it. */
+  RegionPicker: RegionPickerParams;
   /** `periodKey`: `YYYY-MM` of a stored Broke Report. */
   BrokeReport: { periodKey: string };
   /** `highlightId`: a reminder to scroll to and tint (from a notification or Home). */
@@ -149,7 +175,9 @@ export type RootStackParamList = {
   Bootstrapping: undefined;
   BootstrapRetry: undefined;
   Auth: undefined;
-  ProfileSetup: undefined;
+  ProfileSetup: RegionReturnParams;
+  /** Country / Currency / Time zone list, opened from profile setup; returns the choice to it. */
+  RegionPicker: RegionPickerParams;
   Main: NavigatorScreenParams<MainStackParamList>;
 };
 

@@ -2,6 +2,7 @@ export { COUNTRIES, getCountry, type Country } from "./countries";
 export {
   CURRENCIES,
   currencyExponent,
+  currencyLabel,
   getCurrency,
   type Currency,
 } from "./currencies";
