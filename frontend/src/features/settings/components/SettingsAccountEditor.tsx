@@ -89,6 +89,7 @@ export const SettingsAccountEditor = memo(function SettingsAccountEditor({
       <TextField label="Email" value={email} editable={false} />
 
       <RegionFields
+        origin="SettingsAccount"
         country={country}
         currency={currency}
         timeZone={timeZone}

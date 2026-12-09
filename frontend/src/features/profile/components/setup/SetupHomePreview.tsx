@@ -15,8 +15,9 @@ import { currentGreeting } from "@/utils/greeting";
 /** A believable month total, so the currency's grouping, decimals and sign are all visible. */
 export const PREVIEW_MONTH_AMOUNT = 1234.56;
 
-const AVATAR_SIZE = 56;
-const REFRESH_BADGE_SIZE = 24;
+const AVATAR_SIZE = 72;
+/** The "Change avatar" button is a real tap target: at least 44dp tall. */
+const CHANGE_BUTTON_MIN_HEIGHT = 44;
 /** The preview is a picture of Home, not a control to read at any size: it grows a little, then stops. */
 const MAX_FONT_SCALE = 1.3;
 
@@ -28,14 +29,15 @@ export type SetupHomePreviewProps = {
   currency: string;
   locale: string;
   disabled?: boolean;
-  /** Called when the avatar is tapped: the screen picks a new random avatar. */
+  /** Called when the avatar or the "Change avatar" button is tapped: the screen picks a new random avatar. */
   onPickAvatar: () => void;
 };
 
 /**
  * A white card that looks like the top of Home: the avatar, "Good morning, José" and "This month
  * £1,234.56". It follows the name and currency being edited, so the person sees their formatting
- * before they commit. Tapping the avatar gives a new random one.
+ * before they commit. A labelled "Change avatar" button (and a tap on the avatar itself) gives a
+ * new random one.
  */
 export function SetupHomePreview({
   avatarUrl,
@@ -61,9 +63,10 @@ export function SetupHomePreview({
   return (
     <View style={styles.card}>
       <View style={styles.topRow}>
+        {/* A shortcut for the button beside it, so screen readers get one control, not two. */}
         <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="New random avatar"
+          accessible={false}
+          testID="setup-avatar"
           disabled={disabled}
           hitSlop={8}
           onPress={handlePick}
@@ -77,17 +80,33 @@ export function SetupHomePreview({
               accessibilityLabel="Profile photo"
             />
           </Animated.View>
-          <View style={styles.badge} pointerEvents="none">
-            <RefreshCw size={12} color={colors.accentText} strokeWidth={2.5} />
-          </View>
         </Pressable>
-        <Text
-          style={styles.greeting}
-          maxFontSizeMultiplier={MAX_FONT_SCALE}
-          numberOfLines={2}
-        >
-          {greeting}
-        </Text>
+        <View style={styles.identity}>
+          <Text
+            style={styles.greeting}
+            maxFontSizeMultiplier={MAX_FONT_SCALE}
+            numberOfLines={2}
+          >
+            {greeting}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Change avatar"
+            accessibilityHint="Picks a new random picture"
+            disabled={disabled}
+            onPress={handlePick}
+            style={({ pressed }) => [
+              styles.changeButton,
+              pressed && styles.changeButtonPressed,
+              disabled && styles.changeButtonDisabled,
+            ]}
+          >
+            <RefreshCw size={16} color={colors.accentText} strokeWidth={2.25} />
+            <Text style={styles.changeLabel} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+              Change avatar
+            </Text>
+          </Pressable>
+        </View>
       </View>
       <View style={styles.divider} />
       <View style={styles.amountBlock}>
@@ -98,7 +117,8 @@ export function SetupHomePreview({
           accessibilityLabel={`This month, ${formatMoney(PREVIEW_MONTH_AMOUNT, { currency, locale })}`}
           style={styles.amount}
           maxFontSizeMultiplier={MAX_FONT_SCALE}
-          adjustsFontSizeToFit
+          // No adjustsFontSizeToFit: on Android it shrinks the text to a sliver when the amount
+          // changes while this screen is under a picker page. The sample amount always fits.
           numberOfLines={1}
         >
           {formatMoney(PREVIEW_MONTH_AMOUNT, { currency, locale })}
@@ -126,22 +146,34 @@ const useStyles = createThemedStyles(({ colors, shadows }) => ({
     width: AVATAR_SIZE,
     height: AVATAR_SIZE,
   },
-  badge: {
-    position: "absolute",
-    right: -spacing.xs,
-    bottom: -spacing.xs,
-    width: REFRESH_BADGE_SIZE,
-    height: REFRESH_BADGE_SIZE,
-    borderRadius: REFRESH_BADGE_SIZE / 2,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.line,
-  },
-  greeting: {
+  identity: {
     flex: 1,
     minWidth: 0,
+    alignItems: "flex-start",
+    gap: spacing.sm,
+  },
+  changeButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    minHeight: CHANGE_BUTTON_MIN_HEIGHT,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.full,
+    backgroundColor: colors.accentTint,
+  },
+  changeButtonPressed: {
+    opacity: 0.8,
+  },
+  changeButtonDisabled: {
+    opacity: 0.45,
+  },
+  changeLabel: {
+    fontFamily: fontFamilies.medium,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.accentText,
+  },
+  greeting: {
     fontFamily: fontFamilies.semiBold,
     fontSize: 17,
     lineHeight: 23,

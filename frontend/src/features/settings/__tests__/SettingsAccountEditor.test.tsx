@@ -15,6 +15,11 @@ jest.mock("react-native-keyboard-controller", () => ({
   KeyboardAvoidingView: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock("@/lib/haptics/nativeHaptics", () => ({ triggerHaptic: jest.fn() }));
+// The region rows open picker pages of the stack they sit in; this suite only reads the rows.
+jest.mock("@react-navigation/native", () => ({
+  useNavigation: () => ({ navigate: jest.fn(), setParams: jest.fn() }),
+  useRoute: () => ({ name: "SettingsAccount" }),
+}));
 jest.mock("@/components/profile/ProfileAvatarEditor", () => ({
   ProfileAvatarEditor: () => null,
 }));

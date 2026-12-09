@@ -187,3 +187,8 @@ export function getCurrency(code: string | null | undefined): Currency | undefin
 export function currencyExponent(code: string | null | undefined): number {
   return getCurrency(code)?.exponent ?? 2;
 }
+
+/** How a list or row names a currency: "GBP · British pound". */
+export function currencyLabel(currency: Currency): string {
+  return `${currency.code} · ${currency.name}`;
+}

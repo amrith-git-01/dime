@@ -59,6 +59,14 @@ jest.mock("@/screens/onboarding/ProfileSetupScreen", () => {
   const { Text } = jest.requireActual("react-native");
   return { __esModule: true, default: () => <Text>screen:ProfileSetup</Text> };
 });
+jest.mock("@/screens/region/RegionPickerScreen", () => {
+  const { Text } = jest.requireActual("react-native");
+  return {
+    __esModule: true,
+    default: () => <Text>screen:RegionPicker</Text>,
+    REGION_PICKER_TITLES: { country: "Country", currency: "Currency", timeZone: "Time zone" },
+  };
+});
 jest.mock("../MainStackNavigator", () => {
   const { Text } = jest.requireActual("react-native");
   return { __esModule: true, default: () => <Text>screen:Main</Text> };
@@ -143,6 +151,7 @@ describe("RootNavigator gating", () => {
   it("shows the sign-in screen when signed out", () => {
     const tree = render();
     expect(texts(tree)).toContain("screen:Auth");
+    expect(texts(tree)).not.toContain("screen:RegionPicker");
     tree.unmount();
   });
 
@@ -196,6 +205,25 @@ describe("RootNavigator gating", () => {
       expect(texts(tree)).toContain("screen:ProfileSetup");
       expect(texts(tree)).not.toContain("screen:Main");
       tree.unmount();
+    });
+
+    it("registers the region picker pages next to the form, for setup only", () => {
+      signIn("user-1");
+      useSignInHintStore.setState({ hint: { userId: "user-1", onboarded: false } });
+      const setup = render();
+      expect(texts(setup)).toContain("screen:ProfileSetup");
+      expect(texts(setup)).toContain("screen:RegionPicker");
+      act(() => setup.unmount());
+
+      // The Main stack registers its own copy (for Settings); the root does not while signed in and onboarded.
+      act(() => {
+        useSignInHintStore.setState({ hint: { userId: "user-1", onboarded: true } });
+        useCurrentUserStore.setState({ profile: USERNAME_PROFILE });
+      });
+      const main = render();
+      expect(texts(main)).toContain("screen:Main");
+      expect(texts(main)).not.toContain("screen:RegionPicker");
+      act(() => main.unmount());
     });
 
     it("goes straight to setup without waiting for /me", () => {

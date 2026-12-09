@@ -16,6 +16,7 @@ import RemindersScreenBase from "@/screens/reminders/RemindersScreen";
 import CreateCustomCategoryScreenBase from "@/screens/categories/CreateCustomCategoryScreen";
 import EditCategoryScreenBase from "@/screens/categories/EditCategoryScreen";
 import NotificationsScreenBase from "@/screens/notifications/NotificationsScreen";
+import RegionPickerScreen, { REGION_PICKER_TITLES } from "@/screens/region/RegionPickerScreen";
 import SettingsBrokeReportsScreenBase from "@/screens/settings/SettingsBrokeReportsScreen";
 import SettingsAccountScreenBase from "@/screens/settings/SettingsAccountScreen";
 import SettingsAppearanceScreenBase from "@/screens/settings/SettingsAppearanceScreen";
@@ -123,6 +124,14 @@ export default function MainStackNavigator() {
         name="SettingsAccount"
         component={SettingsAccountScreen}
         options={{ ...stackScreenOptions, title: "Account" }}
+      />
+      <Stack.Screen
+        name="RegionPicker"
+        component={RegionPickerScreen}
+        options={({ route }) => ({
+          ...stackScreenOptions,
+          title: REGION_PICKER_TITLES[route.params.kind],
+        })}
       />
       <Stack.Screen
         name="SettingsEmail"

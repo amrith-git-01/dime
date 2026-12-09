@@ -1,23 +1,19 @@
 import { ChevronRight } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect } from "react";
 import { InteractionManager, Pressable, StyleSheet, Text, View } from "react-native";
 
-import { SearchSheet } from "@/components/ui";
 import { radius, spacing } from "@/constants";
 import { fontFamilies } from "@/constants/fonts";
+import { useRegionPicker } from "@/features/profile/hooks/useRegionPicker";
 import { triggerHaptic } from "@/lib/haptics/nativeHaptics";
 import {
-  COUNTRIES,
-  CURRENCIES,
+  currencyLabel,
   describeTimeZone,
-  prewarmTimeZoneOffsets,
   getCountry,
   getCurrency,
-  timeZoneOptions,
-  type Country,
-  type Currency,
-  type TimeZoneOption,
+  prewarmTimeZoneOffsets,
 } from "@/lib/region";
+import type { RegionPickerOrigin } from "@/navigation/types";
 import { createThemedStyles, useTheme } from "@/theme";
 
 /** Setup: the currency is picked here, once. */
@@ -25,9 +21,9 @@ export const CURRENCY_NOTE = "Pick carefully: your currency can't be changed lat
 /** Settings: the currency is shown, not editable. */
 export const CURRENCY_LOCKED_NOTE = "Set when you joined. It can't be changed.";
 
-type SheetName = "country" | "currency" | "timeZone";
-
 export type RegionFieldsProps = {
+  /** The screen the fields sit on; a picker page returns to it. */
+  origin: RegionPickerOrigin;
   /** ISO 3166-1 alpha-2. */
   country: string;
   /** ISO 4217. */
@@ -76,7 +72,7 @@ function RegionRow({ label, value, disabled, showSeparator, onPress }: RowProps)
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}, ${value}`}
-        accessibilityHint="Opens a list to search and choose from"
+        accessibilityHint="Opens a page to search and choose from"
         disabled={disabled}
         onPress={() => {
           void triggerHaptic();
@@ -95,26 +91,14 @@ function RegionRow({ label, value, disabled, showSeparator, onPress }: RowProps)
   );
 }
 
-const countryKey = (country: Country) => country.code;
-const countryLabel = (country: Country) => country.name;
-const countrySecondary = (country: Country) => country.code;
-
-const currencyKey = (currency: Currency) => currency.code;
-const currencyLabel = (currency: Currency) => `${currency.code} · ${currency.name}`;
-const currencySecondary = (currency: Currency) =>
-  currency.symbol === currency.code ? undefined : currency.symbol;
-
-const zoneKey = (zone: TimeZoneOption) => zone.id;
-const zoneLabel = (zone: TimeZoneOption) => zone.label;
-const zoneSecondary = (zone: TimeZoneOption) => zone.area || undefined;
-const zoneSearch = (zone: TimeZoneOption) => `${zone.city} ${zone.id} ${zone.offset}`;
-
 /**
- * One grouped card with Country, Currency and Time zone: each row shows the current value and
- * opens a searchable sheet. Used by profile setup and Settings -> Account. In Settings the currency
- * row is read-only (`currencyLocked`): it is chosen once, on Setup. The note under the card says so.
+ * One grouped card with Country, Currency and Time zone: each row shows the current value, opens a
+ * searchable picker page (a screen of the same stack) and takes the choice back when it returns. Used by profile setup and Settings -> Account, so the host must be a stack screen. In
+ * Settings the currency row is read-only (`currencyLocked`): it is chosen once, on Setup. The note
+ * under the card says so.
  */
 export function RegionFields({
+  origin,
   country,
   currency,
   timeZone,
@@ -125,26 +109,28 @@ export function RegionFields({
   currencyLocked = false,
 }: RegionFieldsProps) {
   const styles = useStyles();
-  const [openSheet, setOpenSheet] = useState<SheetName | null>(null);
+  const openPicker = useRegionPicker({
+    origin,
+    country,
+    currency,
+    timeZone,
+    onCountryChange,
+    // Settings never changes the currency, whatever comes back.
+    onCurrencyChange: currencyLocked ? undefined : onCurrencyChange,
+    onTimeZoneChange,
+  });
 
   // ~400 zone offsets are slow to work out on a phone: do it once the screen has settled, so the
-  // time-zone sheet opens at once (the offsets are cached for the hour).
+  // time-zone page opens at once (the offsets are cached for the hour).
   useEffect(() => {
     const task = InteractionManager.runAfterInteractions(() => prewarmTimeZoneOffsets());
     return () => task.cancel();
   }, []);
 
-  // The rows themselves are built only while the sheet is open.
-  const zones = useMemo(
-    () => (openSheet === "timeZone" ? timeZoneOptions(timeZone) : []),
-    [openSheet, timeZone],
-  );
-
   const countryValue = getCountry(country)?.name ?? country;
   const currencyInfo = getCurrency(currency);
   const currencyValue = currencyInfo ? currencyLabel(currencyInfo) : currency;
   const timeZoneValue = describeTimeZone(timeZone).label;
-  const close = () => setOpenSheet(null);
 
   return (
     <View style={styles.wrap}>
@@ -154,75 +140,26 @@ export function RegionFields({
           value={countryValue}
           disabled={disabled}
           showSeparator
-          onPress={() => setOpenSheet("country")}
+          onPress={() => openPicker("country")}
         />
         <RegionRow
           label="Currency"
           value={currencyValue}
           disabled={disabled}
           showSeparator
-          onPress={currencyLocked ? undefined : () => setOpenSheet("currency")}
+          onPress={currencyLocked ? undefined : () => openPicker("currency")}
         />
         <RegionRow
           label="Time zone"
           value={timeZoneValue}
           disabled={disabled}
           showSeparator={false}
-          onPress={() => setOpenSheet("timeZone")}
+          onPress={() => openPicker("timeZone")}
         />
       </View>
       <Text style={styles.note}>
         {currencyLocked ? CURRENCY_LOCKED_NOTE : CURRENCY_NOTE}
       </Text>
-
-      <SearchSheet
-        visible={openSheet === "country"}
-        title="Country"
-        searchPlaceholder="Search countries"
-        items={COUNTRIES}
-        getKey={countryKey}
-        getLabel={countryLabel}
-        getSecondary={countrySecondary}
-        selectedKey={country}
-        onSelect={(item) => {
-          onCountryChange(item.code);
-          close();
-        }}
-        onClose={close}
-      />
-      {currencyLocked ? null : (
-        <SearchSheet
-          visible={openSheet === "currency"}
-          title="Currency"
-          searchPlaceholder="Search currencies"
-          items={CURRENCIES}
-          getKey={currencyKey}
-          getLabel={currencyLabel}
-          getSecondary={currencySecondary}
-          selectedKey={currency}
-          onSelect={(item) => {
-            onCurrencyChange?.(item.code);
-            close();
-          }}
-          onClose={close}
-        />
-      )}
-      <SearchSheet
-        visible={openSheet === "timeZone"}
-        title="Time zone"
-        searchPlaceholder="Search cities"
-        items={zones}
-        getKey={zoneKey}
-        getLabel={zoneLabel}
-        getSecondary={zoneSecondary}
-        getSearchText={zoneSearch}
-        selectedKey={timeZone}
-        onSelect={(item) => {
-          onTimeZoneChange(item.id);
-          close();
-        }}
-        onClose={close}
-      />
     </View>
   );
 }

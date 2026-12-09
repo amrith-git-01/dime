@@ -32,6 +32,6 @@ export {
 export { TextField, type TextFieldProps } from "./TextField/TextField";
 export {
   filterSearchItems,
-  SearchSheet,
-  type SearchSheetProps,
-} from "./SearchSheet/SearchSheet";
+  SearchList,
+  type SearchListProps,
+} from "./SearchList/SearchList";
