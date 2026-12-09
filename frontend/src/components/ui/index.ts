@@ -30,3 +30,8 @@ export {
   type SkeletonStripVariant,
 } from "./skeletonStripPresets";
 export { TextField, type TextFieldProps } from "./TextField/TextField";
+export {
+  filterSearchItems,
+  SearchSheet,
+  type SearchSheetProps,
+} from "./SearchSheet/SearchSheet";

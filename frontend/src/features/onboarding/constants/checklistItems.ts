@@ -1,4 +1,4 @@
-import type { ChecklistItemId, OnboardingGoal } from "../types";
+import type { ChecklistItemId } from "../types";
 
 /** Rows of the "Get started" card, in the default order. */
 export const CHECKLIST_ITEM_IDS: readonly ChecklistItemId[] = [
@@ -29,10 +29,4 @@ export const CHECKLIST_ITEM_HINTS: Record<ChecklistItemId, string> = {
   recurring: "Rent, SIPs and salary, once",
   widget: "Add an expense from your home screen",
   askAi: "Ask about your spending in plain words",
-};
-
-/** Which item a goal moves up to second place (the first expense always leads). */
-export const GOAL_PRIORITY_ITEM: Partial<Record<OnboardingGoal, ChecklistItemId>> = {
-  budget: "budget",
-  save: "recurring",
 };

@@ -48,13 +48,32 @@ export function googleSignInErrorMessage(error: unknown): string {
   return GENERIC_ERROR;
 }
 
-/** Google's account picker, then its ID token; null when the user backed out. */
-async function requestGoogleIdToken(): Promise<string | null | "missing"> {
+/** What Google's account picker returned that the app uses. */
+type GoogleAccount = {
+  idToken: string;
+  /** First name and photo, only to prefill setup (see `SignInHint`). */
+  givenName: string | null;
+  photoUrl: string | null;
+};
+
+const nonEmpty = (value: string | null | undefined): string | null =>
+  typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+
+/** Google's account picker, then its ID token and profile; null when the user backed out. */
+async function requestGoogleAccount(): Promise<GoogleAccount | null | "missing"> {
   const response = await GoogleSignin.signIn();
   if (isCancelledResponse(response) || !isSuccessResponse(response)) {
     return null;
   }
-  return response.data.idToken ?? "missing";
+  const { idToken, user } = response.data;
+  if (!idToken) {
+    return "missing";
+  }
+  return {
+    idToken,
+    givenName: nonEmpty(user?.givenName),
+    photoUrl: nonEmpty(user?.photo),
+  };
 }
 
 /**
@@ -64,24 +83,24 @@ async function requestGoogleIdToken(): Promise<string | null | "missing"> {
  * new token once. Returns null when the user backs out of that second picker.
  */
 async function exchangeWithOneFreshRetry(
-  idToken: string,
+  account: GoogleAccount,
   consent: SignInConsent | undefined,
 ) {
   try {
-    return await signInWithGoogleIdToken(idToken, consent);
+    return { account, result: await signInWithGoogleIdToken(account.idToken, consent) };
   } catch (error) {
     if (!(error instanceof GoogleTokenNotFreshError)) {
       throw error;
     }
     await GoogleSignin.signOut().catch(() => undefined);
-    const fresh = await requestGoogleIdToken();
+    const fresh = await requestGoogleAccount();
     if (fresh === null) {
       return null;
     }
     if (fresh === "missing") {
       throw error;
     }
-    return signInWithGoogleIdToken(fresh, consent);
+    return { account: fresh, result: await signInWithGoogleIdToken(fresh.idToken, consent) };
   }
 }
 
@@ -101,11 +120,11 @@ export function useGoogleSignIn() {
     try {
       await GoogleSignin.hasPlayServices();
 
-      const idToken = await requestGoogleIdToken();
-      if (idToken === null) {
+      const account = await requestGoogleAccount();
+      if (account === null) {
         return;
       }
-      if (idToken === "missing") {
+      if (account === "missing") {
         setError("Couldn't complete Google sign-in. Try again.");
         return;
       }
@@ -113,8 +132,8 @@ export function useGoogleSignIn() {
       // Only when the Terms/Privacy line was on screen are the versions the user saw recorded.
       const legal = getLegalLinks();
       // Throws with a user-facing message when the server rejects the token or is unreachable.
-      const result = await exchangeWithOneFreshRetry(
-        idToken,
+      const exchanged = await exchangeWithOneFreshRetry(
+        account,
         legal
           ? {
               termsVersion: legal.termsVersion,
@@ -122,14 +141,19 @@ export function useGoogleSignIn() {
             }
           : undefined,
       );
-      if (result === null) {
+      if (exchanged === null) {
         return;
       }
-      const { session, onboarded } = result;
+      const { session, onboarded } = exchanged.result;
 
       // Still behind the gate, so the root route sees this before it resolves. A user the server
       // says has not finished setup goes to setup even when the first /me request fails.
-      useSignInHintStore.getState().setHint({ userId: session.user.id, onboarded });
+      useSignInHintStore.getState().setHint({
+        userId: session.user.id,
+        onboarded,
+        givenName: exchanged.account.givenName,
+        photoUrl: exchanged.account.photoUrl,
+      });
       if (onboarded === false) {
         useCurrentUserStore.getState().setProfile({
           id: session.user.id,
@@ -137,6 +161,9 @@ export function useGoogleSignIn() {
           username: null,
           avatar_url: null,
           currency: null,
+          country: null,
+          locale: null,
+          timezone: null,
         });
       }
     } catch (e: unknown) {

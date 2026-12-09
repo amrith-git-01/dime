@@ -1,5 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query";
 
+import { isTimezoneChosenManually } from "@/lib/profile/timezoneChoiceMmkv";
+import { canonicalTimeZone } from "@/lib/region";
+import { useCurrentUserStore } from "@/stores/currentUserStore";
 import { getDeviceIanaTimezone } from "@/utils/deviceTimezone";
 
 import { patchUserSettings } from "../api/settingsApi";
@@ -11,8 +14,10 @@ const attempted = new Map<string, string>();
 
 /**
  * Tells the server which timezone this device is in (reminders fire in the user's own clock), only
- * when it differs from what the server has. Fire and forget: it never throws and never blocks
- * startup; a failure is simply tried again next launch.
+ * when it differs from what the server has, and never over a zone the user picked themselves
+ * (profile setup, Settings -> Account: see `recordTimezoneChoice`). It also waits until the user
+ * has a name, so it cannot race the profile setup save. Fire and forget: it never throws and
+ * never blocks startup; a failure is simply tried again next launch.
  */
 export async function syncDeviceTimezone(
   queryClient: QueryClient,
@@ -20,7 +25,11 @@ export async function syncDeviceTimezone(
   settings: Pick<UserSettings, "timezone">,
 ): Promise<void> {
   try {
-    const timezone = getDeviceIanaTimezone();
+    const profile = useCurrentUserStore.getState().profile;
+    if (profile?.id !== userId || !profile.username?.trim() || isTimezoneChosenManually(userId)) {
+      return;
+    }
+    const timezone = canonicalTimeZone(getDeviceIanaTimezone());
     if (!timezone || timezone === settings.timezone || attempted.get(userId) === timezone) {
       return;
     }

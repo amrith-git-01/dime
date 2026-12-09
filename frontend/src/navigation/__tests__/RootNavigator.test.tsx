@@ -97,6 +97,9 @@ const USERNAME_PROFILE = {
   username: "ada",
   avatar_url: null,
   currency: "INR",
+  country: "IN",
+  locale: "en-IN",
+  timezone: "Asia/Kolkata",
 };
 
 function signIn(userId: string | undefined) {

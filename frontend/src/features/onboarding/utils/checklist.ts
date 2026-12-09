@@ -1,12 +1,5 @@
-import {
-  CHECKLIST_ITEM_IDS,
-  GOAL_PRIORITY_ITEM,
-} from "../constants/checklistItems";
-import type {
-  ChecklistItemId,
-  OnboardingGoal,
-  OnboardingProgress,
-} from "../types";
+import { CHECKLIST_ITEM_IDS } from "../constants/checklistItems";
+import type { ChecklistItemId, OnboardingProgress } from "../types";
 
 export type ChecklistFlags = Record<ChecklistItemId, boolean>;
 
@@ -42,21 +35,6 @@ export function checklistFlags(
     widget: widgetAdded,
     askAi: progress?.asked_ai ?? false,
   };
-}
-
-/**
- * Row order: the first expense leads; a goal moves its item up to second place ("Stick to a budget"
- * puts the budget there, "Save for something" the recurring item); the rest keep their order.
- */
-export function orderChecklistItems(
-  goal: OnboardingGoal | null | undefined,
-): ChecklistItemId[] {
-  const priority = goal ? GOAL_PRIORITY_ITEM[goal] : undefined;
-  if (!priority) {
-    return [...CHECKLIST_ITEM_IDS];
-  }
-  const [lead, ...rest] = CHECKLIST_ITEM_IDS.filter((id) => id !== priority);
-  return lead ? [lead, priority, ...rest] : [priority];
 }
 
 /** What a row shows: done now, or seen done before (deleting the expense later does not untick it). */

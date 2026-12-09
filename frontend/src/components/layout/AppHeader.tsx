@@ -16,6 +16,7 @@ import { tourTargetIds } from "@/constants/tourTargetIds";
 import { useTourTarget } from "@/hooks/useTourTarget";
 import { useUserProfile } from "@/hooks/useUserProfile";
 import { createThemedStyles, useTheme } from "@/theme";
+import { currentGreeting } from "@/utils/greeting";
 
 export type AppHeaderProps = {
   onNotificationsPress: () => void;
@@ -29,13 +30,6 @@ export type AppHeaderProps = {
 const AVATAR_SIZE = 40;
 const ICON_SIZE = 20;
 const UNREAD_DOT_SIZE = 8;
-
-function greeting(): string {
-  const h = new Date().getHours();
-  if (h >= 5 && h <= 11) return "Good morning";
-  if (h >= 12 && h <= 17) return "Good afternoon";
-  return "Good evening";
-}
 
 export function AppHeader({
   onNotificationsPress,
@@ -86,7 +80,7 @@ export function AppHeader({
 
         {/* Greeting + name */}
         <View style={styles.titles} accessibilityRole="header">
-          <Text style={styles.greetingText}>{greeting()}</Text>
+          <Text style={styles.greetingText}>{currentGreeting()}</Text>
           {loading ? (
             <View style={styles.nameSkeleton}>
               <View style={[styles.nameSkeletonBar, { width: "45%" }]} />

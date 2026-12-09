@@ -3,7 +3,6 @@ import { createMMKV } from "react-native-mmkv";
 import { resetMockMmkv } from "@/test-utils/mockMmkv";
 
 import { getChecklistPersisted, setChecklistPersisted } from "../checklistStorage";
-import { getStoredGoal, setStoredGoal } from "../goalStorage";
 
 jest.mock("react-native-mmkv", () => jest.requireActual("@/test-utils/mockMmkv"));
 
@@ -33,24 +32,5 @@ describe("checklist storage", () => {
     expect(getChecklistPersisted("a").seen).toEqual(["budget"]);
     store.set("checklist.state.v1:a", "{not json");
     expect(getChecklistPersisted("a").baselined).toBe(false);
-  });
-});
-
-describe("goal storage", () => {
-  it("round-trips the goal and the suggested budget per user", () => {
-    expect(getStoredGoal("a")).toBeNull();
-    setStoredGoal("a", { goal: "budget", budgetAmount: 30000 });
-    expect(getStoredGoal("a")).toEqual({ goal: "budget", budgetAmount: 30000 });
-    setStoredGoal("a", { goal: "save" });
-    expect(getStoredGoal("a")).toEqual({ goal: "save" });
-    expect(getStoredGoal("b")).toBeNull();
-  });
-
-  it("ignores an unknown goal or a bad amount", () => {
-    const store = createMMKV({ id: "dime-onboarding" });
-    store.set("goal.v1:a", JSON.stringify({ goal: "yolo" }));
-    expect(getStoredGoal("a")).toBeNull();
-    store.set("goal.v1:a", JSON.stringify({ goal: "budget", budgetAmount: -5 }));
-    expect(getStoredGoal("a")).toEqual({ goal: "budget" });
   });
 });

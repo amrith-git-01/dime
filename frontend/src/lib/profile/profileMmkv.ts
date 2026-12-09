@@ -17,7 +17,13 @@ export function readPersistedProfile(): MeResponse | null {
     if (!profile?.id) {
       return null;
     }
-    return profile;
+    // Saved by a build that predates country, locale and time zone.
+    return {
+      ...profile,
+      country: profile.country ?? null,
+      locale: profile.locale ?? null,
+      timezone: profile.timezone ?? null,
+    };
   } catch {
     return null;
   }

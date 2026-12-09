@@ -7,7 +7,6 @@ import {
   getChecklistPersisted,
   setChecklistPersisted,
 } from "@/lib/onboarding/checklistStorage";
-import { getStoredGoal } from "@/lib/onboarding/goalStorage";
 
 import { CHECKLIST_ITEM_IDS } from "../constants/checklistItems";
 import type { ChecklistItemId } from "../types";
@@ -18,7 +17,6 @@ import {
   EMPTY_CHECKLIST_PERSISTED,
   isChecklistVisible,
   observeChecklist,
-  orderChecklistItems,
   resolveDone,
 } from "../utils/checklist";
 
@@ -117,10 +115,7 @@ export function useGetStartedChecklist() {
     return () => clearTimeout(timer);
   }, [proShowing, userId, save]);
 
-  const items = useMemo(
-    () => orderChecklistItems(userId ? getStoredGoal(userId)?.goal : null),
-    [userId],
-  );
+  const items = CHECKLIST_ITEM_IDS;
 
   const visible =
     loaded &&
