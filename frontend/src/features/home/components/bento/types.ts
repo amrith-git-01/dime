@@ -9,6 +9,12 @@ export type HomeTopCategoryItem = CategorySpendRowData;
 export type HomeBentoContentProps = {
   isError: boolean;
   isPending: boolean;
+  /**
+   * Something that decides which cards show, or how tall they are, has not answered yet (overview,
+   * month summary, upcoming lists, Get started progress, the report list). Home holds its first
+   * paint, briefly, until this is false. Absent means nothing is awaited.
+   */
+  awaitingFirstData?: boolean;
 
   // Month hero card
   monthLabel: string;

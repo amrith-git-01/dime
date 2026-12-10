@@ -2,13 +2,19 @@ import { memo } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import { SpendSplitBar } from "@/components/shared";
-import { SkeletonBlock } from "@/components/ui";
+import { ContentReveal, SkeletonBlock } from "@/components/ui";
 import { fontFamilies } from "@/constants/fonts";
 import { radius } from "@/constants/radius";
 import { spacing } from "@/constants/spacing";
 import { tourTargetIds } from "@/constants/tourTargetIds";
 import { useTourTarget } from "@/hooks/useTourTarget";
 import { createThemedStyles } from "@/theme";
+import {
+  HERO_COMMITTED_HEIGHT,
+  HERO_CTA_HEIGHT,
+  HERO_SPLIT_HEIGHT,
+  heroLoadingRows,
+} from "./heroLoadingLayout";
 import { formatInrCompact } from "@/utils/currency";
 
 type HeroMonthCardProps = {
@@ -43,6 +49,7 @@ export const HeroMonthCard = memo(function HeroMonthCard({
 }: HeroMonthCardProps) {
   const styles = useStyles();
   const tourTarget = useTourTarget(tourTargetIds.homeMonthCard);
+  const loadingRows = heroLoadingRows({ hasBudget, committed });
   return (
     <View {...tourTarget} style={styles.card}>
       <View style={styles.headerRow}>
@@ -50,44 +57,57 @@ export const HeroMonthCard = memo(function HeroMonthCard({
         <Text style={styles.monthLabel}>{monthLabel}</Text>
       </View>
 
-      {/* Hero amount: what was spent, with a quiet "spent" label */}
-      {isLoading ? (
-        <SkeletonBlock style={styles.heroSkeleton} />
-      ) : (
+      {/* The figures fade in over a skeleton of the same rows, so the card keeps its height. */}
+      <ContentReveal
+        loading={isLoading}
+        style={styles.body}
+        skeleton={
+          <>
+            <SkeletonBlock style={styles.heroSkeleton} />
+            {loadingRows.split ? (
+              <View style={styles.splitSkeleton}>
+                <SkeletonBlock style={styles.barSkeleton} />
+                <SkeletonBlock style={styles.columnsSkeleton} />
+              </View>
+            ) : null}
+            {loadingRows.committed ? (
+              <SkeletonBlock style={styles.committedSkeleton} />
+            ) : null}
+            {loadingRows.cta ? <SkeletonBlock style={styles.ctaSkeleton} /> : null}
+          </>
+        }
+      >
+        {/* Hero amount: what was spent, with a quiet "spent" label */}
         <View style={styles.heroRow}>
           <Text style={styles.heroAmount} numberOfLines={1} adjustsFontSizeToFit>
             {heroAmount}
           </Text>
           <Text style={styles.heroSuffix}>spent</Text>
         </View>
-      )}
 
-      {!isLoading ? (
         <SpendSplitBar
           fixed={fixedSpent}
           flexible={flexibleSpent}
           budget={hasBudget ? budgetAmount : 0}
           left={hasBudget ? budgetLeft : null}
         />
-      ) : null}
-      {!isLoading && committed > 0 ? (
-        <Text style={styles.committedLine}>
-          {`+${formatInrCompact(committed)} committed (rent, EMI) not in your budget`}
-        </Text>
-      ) : null}
+        {committed > 0 ? (
+          <Text style={styles.committedLine}>
+            {`+${formatInrCompact(committed)} committed (rent, EMI) not in your budget`}
+          </Text>
+        ) : null}
 
-      {/* The breakdown (with what is left) lives in the bar; without a budget there is a link to set one. */}
-      {isLoading ? (
-        <SkeletonBlock style={styles.subtextSkeleton} />
-      ) : hasBudget ? null : (
-        <Pressable
-          accessibilityRole="button"
-          onPress={onAddBudget}
-          hitSlop={4}
-        >
-          <Text style={styles.ctaLine}>Set a budget ›</Text>
-        </Pressable>
-      )}
+        {/* The breakdown (with what is left) lives in the bar; without a budget there is a link to set one. */}
+        {hasBudget ? null : (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onAddBudget}
+            hitSlop={4}
+          >
+            <Text style={styles.ctaLine}>Set a budget ›</Text>
+          </Pressable>
+        )}
+      </ContentReveal>
     </View>
   );
 });
@@ -140,6 +160,10 @@ const useStyles = createThemedStyles(({ colors, shadows }) => ({
     lineHeight: 18,
     color: colors.inkSoft,
   },
+  // The card's rows below the header, grouped so they can fade in together; same 8 gap as the card.
+  body: {
+    gap: spacing.sm,
+  },
   heroSkeleton: {
     height: 48,
     width: "65%",
@@ -158,9 +182,25 @@ const useStyles = createThemedStyles(({ colors, shadows }) => ({
     lineHeight: 16,
     color: colors.inkFaint,
   },
-  subtextSkeleton: {
-    height: 14,
-    width: "50%",
+  splitSkeleton: {
+    gap: spacing.sm,
+  },
+  barSkeleton: {
+    height: 6,
+    borderRadius: radius.full,
+  },
+  columnsSkeleton: {
+    height: HERO_SPLIT_HEIGHT - 6 - spacing.sm,
+    borderRadius: 6,
+  },
+  committedSkeleton: {
+    height: HERO_COMMITTED_HEIGHT,
+    width: "80%",
+    borderRadius: 4,
+  },
+  ctaSkeleton: {
+    height: HERO_CTA_HEIGHT,
+    width: "40%",
     borderRadius: 4,
   },
 }));

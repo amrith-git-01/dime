@@ -2,6 +2,7 @@ import {
   renderTree,
   textsOf,
   unmountTree,
+  updateTree,
 } from "@/features/brokeReport/components/__tests__/testHarness";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 import { formatInrCompact } from "@/utils/currency";
@@ -96,6 +97,58 @@ describe("HeroMonthCard", () => {
     expect(texts).toContain("Flexible");
     expect(texts.join("")).not.toContain("Left of");
     expect(texts.join("")).not.toContain("Over by");
+    unmountTree(tree);
+  });
+});
+
+describe("HeroMonthCard while loading", () => {
+  it("keeps the header and swaps the figures for skeleton rows", async () => {
+    const tree = await renderTree(
+      wrap(
+        <HeroMonthCard
+          monthLabel="November 2026"
+          heroAmount={money(9509)}
+          hasBudget={false}
+          isLoading
+          onAddBudget={jest.fn()}
+        />,
+      ),
+    );
+    const texts = textsOf(tree);
+    expect(texts).toContain("THIS MONTH");
+    expect(texts).toContain("November 2026");
+    expect(texts).not.toContain(money(9509));
+    expect(texts).not.toContain("Set a budget ›");
+    unmountTree(tree);
+  });
+});
+
+describe("HeroMonthCard figures reveal", () => {
+  const card = (isLoading: boolean) =>
+    wrap(
+      <HeroMonthCard
+        monthLabel="November 2026"
+        heroAmount={money(9509)}
+        hasBudget={false}
+        isLoading={isLoading}
+        onAddBudget={jest.fn()}
+      />,
+    );
+  const fades = (tree: Awaited<ReturnType<typeof renderTree>>) =>
+    tree.root.findAll((node) => Boolean(node.props.entering));
+
+  it("fades in on its own when the figures arrive after the card is up", async () => {
+    const tree = await renderTree(card(true));
+    expect(fades(tree)).toHaveLength(0);
+    updateTree(tree, card(false));
+    expect(textsOf(tree)).toContain(money(9509));
+    expect(fades(tree).length).toBeGreaterThan(0);
+    unmountTree(tree);
+  });
+
+  it("does not fade when the figures were there from the start", async () => {
+    const tree = await renderTree(card(false));
+    expect(fades(tree)).toHaveLength(0);
     unmountTree(tree);
   });
 });

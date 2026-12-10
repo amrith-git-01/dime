@@ -4,7 +4,7 @@ import { StyleSheet, View } from "react-native";
 import type { CategorySpendRowData } from "@/components/categories/CategorySpendBentoRow";
 import { CategorySpendBentoRow } from "@/components/categories/CategorySpendBentoRow";
 import { EmptyState, emptyStateCopy } from "@/components/shared";
-import { SkeletonBlock } from "@/components/ui";
+import { ContentReveal, SkeletonBlock } from "@/components/ui";
 import { radius } from "@/constants/radius";
 import { spacing } from "@/constants/spacing";
 import { tourTargetIds } from "@/constants/tourTargetIds";
@@ -39,41 +39,48 @@ export const HomeCategoriesSection = memo(function HomeCategoriesSection({
       <HomeSectionHeader title="Top categories" onViewAll={onViewAll} />
 
       <View style={styles.card}>
-        {isLoading ? (
-          Array.from({ length: SKELETON_COUNT }, (_, i) => (
-            <View key={i}>
-              {i > 0 && <View style={styles.divider} />}
-              <View style={styles.skeletonRow}>
-                <SkeletonBlock style={styles.skeletonTile} />
-                <View style={styles.skeletonMeta}>
-                  <SkeletonBlock style={styles.skeletonPrimary} />
-                  <SkeletonBlock style={styles.skeletonSecondary} />
+        <ContentReveal
+          loading={isLoading}
+          skeleton={
+            <>
+              {Array.from({ length: SKELETON_COUNT }, (_, i) => (
+                <View key={i}>
+                  {i > 0 && <View style={styles.divider} />}
+                  <View style={styles.skeletonRow}>
+                    <SkeletonBlock style={styles.skeletonTile} />
+                    <View style={styles.skeletonMeta}>
+                      <SkeletonBlock style={styles.skeletonPrimary} />
+                      <SkeletonBlock style={styles.skeletonSecondary} />
+                    </View>
+                    <SkeletonBlock style={styles.skeletonAmount} />
+                  </View>
                 </View>
-                <SkeletonBlock style={styles.skeletonAmount} />
+              ))}
+            </>
+          }
+        >
+          {items.length === 0 ? (
+            <EmptyState
+              layout="inset"
+              headline={emptyStateCopy.homeCategories.headline}
+              subtext={emptyStateCopy.homeCategories.subtext}
+            />
+          ) : (
+            items.map((item, index) => (
+              <View key={item.id}>
+                {index > 0 && <View style={styles.divider} />}
+                <View style={styles.rowPad}>
+                  <CategorySpendBentoRow
+                    item={item}
+                    hasMonthlyBudget={hasMonthlyBudget}
+                    monthlyBudgetAmount={monthlyBudgetAmount}
+                    onPress={() => onCategoryPress(item)}
+                  />
+                </View>
               </View>
-            </View>
-          ))
-        ) : items.length === 0 ? (
-          <EmptyState
-            layout="inset"
-            headline={emptyStateCopy.homeCategories.headline}
-            subtext={emptyStateCopy.homeCategories.subtext}
-          />
-        ) : (
-          items.map((item, index) => (
-            <View key={item.id}>
-              {index > 0 && <View style={styles.divider} />}
-              <View style={styles.rowPad}>
-                <CategorySpendBentoRow
-                  item={item}
-                  hasMonthlyBudget={hasMonthlyBudget}
-                  monthlyBudgetAmount={monthlyBudgetAmount}
-                  onPress={() => onCategoryPress(item)}
-                />
-              </View>
-            </View>
-          ))
-        )}
+            ))
+          )}
+        </ContentReveal>
       </View>
     </View>
   );

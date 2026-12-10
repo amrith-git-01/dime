@@ -1,7 +1,8 @@
-import { memo, type ReactNode } from "react";
+import { memo, useLayoutEffect, type ReactNode } from "react";
 import { Text, View } from "react-native";
 
 import { TourTarget } from "@/components/shared";
+import { ContentReveal } from "@/components/ui";
 import { fontFamilies } from "@/constants/fonts";
 import { spacing } from "@/constants/spacing";
 import { tourTargetIds } from "@/constants/tourTargetIds";
@@ -11,14 +12,18 @@ import {
   useCardOrder,
   type HomeCardId,
 } from "@/features/cardLayout";
+import { useFirstPaintHoldStore } from "@/features/appTour/store/firstPaintHoldStore";
 import { ReportBanner } from "@/features/brokeReport/components";
 import { GetStartedCard } from "@/features/onboarding/components";
 import { PendingChip } from "@/features/outbox/components/PendingChip";
 import { usePendingTransactions } from "@/features/outbox/hooks/usePendingTransactions";
 
+import { useHomeFirstPaintGate } from "../hooks/useHomeFirstPaintGate";
+
 import { HeroMonthCard } from "./HeroMonthCard";
 import { HomeCategoriesSection } from "./HomeCategoriesSection";
 import { HomeRecentSection } from "./HomeRecentSection";
+import { HomeSkeleton } from "./HomeSkeleton";
 import { HomeUpcomingSection } from "./HomeUpcomingSection";
 import { MonthStatRow } from "./MonthStatRow";
 import type { HomeBentoContentProps } from "./bento/types";
@@ -31,12 +36,24 @@ const SECTION_GAP = spacing.xl;
  * Default layout: HeroMonthCard → sync status (Pending chip / "Updated …", only when there is something to say,
  * and it travels with the hero) → Get started (until done) → MonthStatRow → Upcoming → Categories → Recent.
  * The cards are in the user's order (Arrange, at the end of the screen); the error line stays on top.
+ * The first paint waits (briefly, see `useHomeFirstPaintGate`) for what decides which cards show and
+ * how tall they are, showing a skeleton of Home meanwhile, then fades the cards in: nothing pops in
+ * one by one. Data that is already cached paints at once, with no skeleton and no fade.
  */
 export const HomeContent = memo(function HomeContent(
   props: HomeBentoContentProps,
 ) {
   const styles = useStyles();
   const cardOrder = useCardOrder("home");
+  const holdFirstPaint = useHomeFirstPaintGate(
+    Boolean(props.awaitingFirstData) || !cardOrder.ready,
+  );
+  // The first-run tour waits for the cards (its targets) rather than open over the skeleton.
+  const setFirstPaintHeld = useFirstPaintHoldStore((s) => s.setHeld);
+  useLayoutEffect(() => {
+    setFirstPaintHeld(holdFirstPaint);
+    return () => setFirstPaintHeld(false);
+  }, [holdFirstPaint, setFirstPaintHeld]);
   const isLoading = props.isPending;
   const { items: pendingItems } = usePendingTransactions();
   const hasSyncStatus = pendingItems.length > 0 || props.updatedLabel !== null;
@@ -131,24 +148,39 @@ export const HomeContent = memo(function HomeContent(
         <Text style={styles.error}>Could not load spending data.</Text>
       ) : null}
 
-      {/* Not one of the arrangeable cards: it shows for a few days after a report lands. */}
-      <ReportBanner />
+      <ContentReveal
+        loading={holdFirstPaint}
+        skeleton={
+          <HomeSkeleton
+            hasBudget={props.hasMonthlyBudget}
+            committed={props.monthCommitted}
+          />
+        }
+        style={styles.stack}
+      >
+        {/* Not one of the arrangeable cards: it shows for a few days after a report lands. */}
+        <ReportBanner />
 
-      <OrderedCards
-        order={cardOrder.order}
-        cards={cards}
-        ready={cardOrder.ready}
-      />
+        <OrderedCards
+          order={cardOrder.order}
+          cards={cards}
+          ready={cardOrder.ready}
+        />
 
-      <TourTarget id={tourTargetIds.homeArrange} style={styles.arrangeTarget}>
-        <ArrangeCards screen="home" cardOrder={cardOrder} />
-      </TourTarget>
+        <TourTarget id={tourTargetIds.homeArrange} style={styles.arrangeTarget}>
+          <ArrangeCards screen="home" cardOrder={cardOrder} />
+        </TourTarget>
+      </ContentReveal>
     </View>
   );
 });
 
 const useStyles = createThemedStyles(({ colors }) => ({
   root: {
+    gap: SECTION_GAP,
+  },
+  // The banner, the cards and Arrange, spaced like the root's own children.
+  stack: {
     gap: SECTION_GAP,
   },
   // Hugs the centred Arrange button so the tour spotlights the button, not the full width.
