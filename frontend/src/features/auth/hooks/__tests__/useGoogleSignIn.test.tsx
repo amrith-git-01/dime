@@ -11,11 +11,15 @@ jest.mock("react-native-mmkv", () => jest.requireActual("@/test-utils/mockMmkv")
 const mockSignIn = jest.fn();
 const mockHasPlayServices = jest.fn();
 const mockGoogleSignOut = jest.fn();
+const mockSignInSilently = jest.fn();
+const mockClearCachedToken = jest.fn();
 jest.mock("@react-native-google-signin/google-signin", () => ({
   GoogleSignin: {
     hasPlayServices: () => mockHasPlayServices(),
     signIn: () => mockSignIn(),
+    signInSilently: () => mockSignInSilently(),
     signOut: () => mockGoogleSignOut(),
+    clearCachedAccessToken: (token: string) => mockClearCachedToken(token),
   },
   isCancelledResponse: (r: { type?: string }) => r?.type === "cancelled",
   isSuccessResponse: (r: { type?: string }) => r?.type === "success",
@@ -61,6 +65,8 @@ beforeEach(() => {
   mockHasPlayServices.mockResolvedValue(true);
   mockLegal.mockReturnValue(null);
   mockGoogleSignOut.mockResolvedValue(null);
+  mockClearCachedToken.mockResolvedValue(null);
+  mockSignInSilently.mockResolvedValue({ type: "noSavedCredentialFound", data: null });
   useGoogleAuthGate.setState({ isPending: false });
   useSignInHintStore.setState({ hint: null });
   useCurrentUserStore.setState({ profile: null });
@@ -263,10 +269,73 @@ describe("useGoogleSignIn", () => {
     expect(useGoogleAuthGate.getState().isPending).toBe(false);
   });
 
+  it("drops the accepted token from Google's cache so the next sign-in gets a new one", async () => {
+    mockSignIn.mockResolvedValue(googleOk);
+    mockExchange.mockResolvedValue({ session: SESSION, onboarded: true });
+    const hook = render();
+    await hook.act(async () => {
+      await hook.current.signInWithGoogle();
+    });
+    expect(mockClearCachedToken).toHaveBeenCalledWith("id-token");
+  });
+
+  it("still signs in when clearing the cached token fails", async () => {
+    mockSignIn.mockResolvedValue(googleOk);
+    mockExchange.mockResolvedValue({ session: SESSION, onboarded: true });
+    mockClearCachedToken.mockRejectedValue(new Error("no play services"));
+    const hook = render();
+    await hook.act(async () => {
+      await hook.current.signInWithGoogle();
+    });
+    expect(hook.current.error).toBeNull();
+    expect(useSignInHintStore.getState().hint?.userId).toBe("user-1");
+  });
+
   describe("a used or stale Google token (server replay protection)", () => {
     const notFresh = () => new authErrors.GoogleTokenNotFreshError("Invalid Google ID token.");
 
-    it("clears Google's cached account, gets a new token once and signs in with it", async () => {
+    it("clears the cached token and gets a new one silently, without a second picker", async () => {
+      mockSignIn.mockResolvedValue({
+        type: "success",
+        data: { idToken: "id-token", user: { givenName: "Asha", photo: null } },
+      });
+      mockSignInSilently.mockResolvedValue({
+        type: "success",
+        data: { idToken: "fresh-token", user: { givenName: null, photo: null } },
+      });
+      mockExchange
+        .mockRejectedValueOnce(notFresh())
+        .mockResolvedValueOnce({ session: SESSION, onboarded: true });
+      const hook = render();
+      await hook.act(async () => {
+        await hook.current.signInWithGoogle();
+      });
+      expect(mockClearCachedToken).toHaveBeenNthCalledWith(1, "id-token");
+      expect(mockSignIn).toHaveBeenCalledTimes(1);
+      expect(mockGoogleSignOut).not.toHaveBeenCalled();
+      expect(mockExchange).toHaveBeenNthCalledWith(2, "fresh-token", undefined);
+      expect(useSignInHintStore.getState().hint?.givenName).toBe("Asha");
+      expect(hook.current.error).toBeNull();
+    });
+
+    it("falls back to the picker when Google silently returns the same token", async () => {
+      mockSignIn
+        .mockResolvedValueOnce(googleOk)
+        .mockResolvedValueOnce({ type: "success", data: { idToken: "fresh-token" } });
+      mockSignInSilently.mockResolvedValue(googleOk);
+      mockExchange
+        .mockRejectedValueOnce(notFresh())
+        .mockResolvedValueOnce({ session: SESSION, onboarded: true });
+      const hook = render();
+      await hook.act(async () => {
+        await hook.current.signInWithGoogle();
+      });
+      expect(mockSignIn).toHaveBeenCalledTimes(2);
+      expect(mockExchange).toHaveBeenNthCalledWith(2, "fresh-token", undefined);
+      expect(hook.current.error).toBeNull();
+    });
+
+    it("with no silent token, clears the cached token and account, asks the picker once and signs in", async () => {
       mockSignIn
         .mockResolvedValueOnce(googleOk)
         .mockResolvedValueOnce({ type: "success", data: { idToken: "fresh-token" } });
@@ -277,6 +346,7 @@ describe("useGoogleSignIn", () => {
       await hook.act(async () => {
         await hook.current.signInWithGoogle();
       });
+      expect(mockClearCachedToken).toHaveBeenNthCalledWith(1, "id-token");
       expect(mockGoogleSignOut).toHaveBeenCalledTimes(1);
       expect(mockExchange).toHaveBeenNthCalledWith(1, "id-token", undefined);
       expect(mockExchange).toHaveBeenNthCalledWith(2, "fresh-token", undefined);
@@ -300,6 +370,35 @@ describe("useGoogleSignIn", () => {
       expect(mockExchange).toHaveBeenCalledTimes(2);
       expect(hook.current.error).toBe("Invalid Google ID token.");
       expect(useGoogleAuthGate.getState().isPending).toBe(false);
+    });
+
+    it("a silent sign-in that throws falls back to the picker", async () => {
+      mockSignIn
+        .mockResolvedValueOnce(googleOk)
+        .mockResolvedValueOnce({ type: "success", data: { idToken: "fresh-token" } });
+      mockSignInSilently.mockRejectedValue(new Error("SIGN_IN_REQUIRED"));
+      mockExchange
+        .mockRejectedValueOnce(notFresh())
+        .mockResolvedValueOnce({ session: SESSION, onboarded: true });
+      const hook = render();
+      await hook.act(async () => {
+        await hook.current.signInWithGoogle();
+      });
+      expect(mockExchange).toHaveBeenNthCalledWith(2, "fresh-token", undefined);
+      expect(hook.current.error).toBeNull();
+    });
+
+    it("a second picker with no token shows the original error", async () => {
+      mockSignIn
+        .mockResolvedValueOnce(googleOk)
+        .mockResolvedValueOnce({ type: "success", data: { idToken: null } });
+      mockExchange.mockRejectedValueOnce(notFresh());
+      const hook = render();
+      await hook.act(async () => {
+        await hook.current.signInWithGoogle();
+      });
+      expect(mockExchange).toHaveBeenCalledTimes(1);
+      expect(hook.current.error).toBe("Invalid Google ID token.");
     });
 
     it("backing out of the second Google sheet is not an error", async () => {

@@ -77,30 +77,77 @@ async function requestGoogleAccount(): Promise<GoogleAccount | null | "missing">
 }
 
 /**
+ * A fresh ID token for the account just picked, without showing the picker again. Google's sign-in
+ * on Android keeps handing back the same cached ID token (valid for an hour) to every sign-in,
+ * through signOut and revokeAccess alike; clearing that token from the device's token cache is
+ * what makes Google issue a new one. On iOS the clear is a no-op and the silent sign-in usually
+ * returns the same token, so there this falls through to the picker. Null when no fresh token
+ * could be had silently.
+ */
+async function refreshGoogleAccount(stale: GoogleAccount): Promise<GoogleAccount | null> {
+  await pendingClear;
+  await GoogleSignin.clearCachedAccessToken(stale.idToken).catch(() => undefined);
+  const response = await GoogleSignin.signInSilently().catch(() => null);
+  if (response?.type !== "success") {
+    return null;
+  }
+  const { idToken, user } = response.data;
+  if (!idToken || idToken === stale.idToken) {
+    return null;
+  }
+  return {
+    idToken,
+    givenName: nonEmpty(user?.givenName) ?? stale.givenName,
+    photoUrl: nonEmpty(user?.photo) ?? stale.photoUrl,
+  };
+}
+
+/**
+ * Drop a token the server has accepted from Google's on-device cache, so the next sign-in (after a
+ * sign-out, say) gets a new token instead of this spent one. Best effort, never awaited by callers.
+ */
+let pendingClear: Promise<unknown> = Promise.resolve();
+
+function forgetSpentToken(idToken: string) {
+  // Kept so a quick sign-out and sign-in waits for it: Android rejects a second clear while one runs.
+  pendingClear = GoogleSignin.clearCachedAccessToken(idToken).catch(() => undefined);
+}
+
+async function exchange(account: GoogleAccount, consent: SignInConsent | undefined) {
+  const result = await signInWithGoogleIdToken(account.idToken, consent);
+  forgetSpentToken(account.idToken);
+  return { account, result };
+}
+
+/**
  * Trade the token for a Dime session. The server takes each Google token once and only while it is
  * fresh (replay protection), and Google can hand back a cached token from an earlier sign-in, so
- * when the server says the token is used or stale we clear Google's cached account and ask for a
- * new token once. Returns null when the user backs out of that second picker.
+ * when the server says the token is used or stale we clear it from the device's cache and ask
+ * Google for a new one once: silently when possible, else through the picker. Returns null when
+ * the user backs out of that second picker.
  */
 async function exchangeWithOneFreshRetry(
   account: GoogleAccount,
   consent: SignInConsent | undefined,
 ) {
   try {
-    return { account, result: await signInWithGoogleIdToken(account.idToken, consent) };
+    return await exchange(account, consent);
   } catch (error) {
     if (!(error instanceof GoogleTokenNotFreshError)) {
       throw error;
     }
-    await GoogleSignin.signOut().catch(() => undefined);
-    const fresh = await requestGoogleAccount();
+    let fresh: GoogleAccount | null | "missing" = await refreshGoogleAccount(account);
+    if (fresh === null) {
+      await GoogleSignin.signOut().catch(() => undefined);
+      fresh = await requestGoogleAccount();
+    }
     if (fresh === null) {
       return null;
     }
     if (fresh === "missing") {
       throw error;
     }
-    return { account: fresh, result: await signInWithGoogleIdToken(fresh.idToken, consent) };
+    return await exchange(fresh, consent);
   }
 }
 
