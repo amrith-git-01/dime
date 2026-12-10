@@ -5,6 +5,7 @@ import { useSessionUserId } from "@/hooks/useSessionUserId";
 import { useAddTransactionFabStore } from "@/stores/addTransactionFabStore";
 
 import { isAppTourSeen, useAppTourStore } from "../store/appTourStore";
+import { useFirstPaintHoldStore } from "../store/firstPaintHoldStore";
 import { getFocusedTourTab } from "../utils/tourNavigation";
 
 import { useModalFlowOpen } from "./useTourPaused";
@@ -14,7 +15,8 @@ const AUTO_START_DELAY_MS = 600;
 
 /**
  * Starts the app tour once for a signed-in user, when the app is calm: the main shell is laid
- * out, the splash is gone and no modal flow is open.
+ * out, the splash is gone, Home has painted its cards (not its first-paint skeleton) and no modal
+ * flow is open.
  * Call from the main tab navigator.
  */
 export function useAppTourAutoStart({
@@ -34,11 +36,14 @@ export function useAppTourAutoStart({
   const startTour = useAppTourStore((s) => s.start);
   // Wait for the real Home overview, so the tour opens on the screen the user will actually see.
   const homeLoaded = useTransactionsHomeQuery().isSuccess;
+  // Home's tour targets only exist once its first-paint skeleton has given way to the cards.
+  const homePaintHeld = useFirstPaintHoldStore((s) => s.held);
 
   const calm =
     shellReady &&
     splashRevealed &&
     homeLoaded &&
+    !homePaintHeld &&
     !modalFlowOpen &&
     !fabOpen &&
     !tourActive &&

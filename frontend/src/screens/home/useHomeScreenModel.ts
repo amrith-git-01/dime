@@ -9,6 +9,8 @@ import { useCallback, useEffect, useMemo } from "react";
 import type { CategorySpendRowData } from "@/components/categories/CategorySpendBentoRow";
 import { categoryDefault } from "@/constants";
 import { resolveMonthBudget } from "@/features/budgets/utils/monthBudget";
+import { useReportsList } from "@/features/brokeReport/hooks/useReportsList";
+import { useChecklistAwaiting } from "@/features/onboarding/hooks/useChecklistAwaiting";
 import type { RecurringItem } from "@/features/recurring/types";
 import { useUpcomingEntries } from "@/features/reminders/hooks/useUpcomingEntries";
 import type { Reminder } from "@/features/reminders/types";
@@ -34,6 +36,7 @@ import type {
   TransactionRow,
 } from "@/features/transactions/types";
 import { useCurrentDay } from "@/hooks/useCurrentDay";
+import { isAwaitingFirstData } from "@/lib/isAwaitingFirstData";
 import { useTourCommand } from "@/hooks/useTourCommand";
 import { emitTourEvent, tourEventNames } from "@/lib/tour/tourEvents";
 import { usePreloadSiblingTabScreens } from "@/hooks/usePreloadSiblingTabScreens";
@@ -89,12 +92,8 @@ export function useHomeScreenModel(): HomeBentoContentProps {
   const now = useCurrentDay();
   const queryClient = useQueryClient();
   const { userId } = useSessionUserId();
-  const {
-    data: overview,
-    dataUpdatedAt,
-    isPending,
-    isError,
-  } = useTransactionsHomeQuery();
+  const homeQuery = useTransactionsHomeQuery();
+  const { data: overview, dataUpdatedAt, isPending, isError } = homeQuery;
   const isOnline = useConnectivityStore((state) => state.isOnline);
   const openPendingSheet = usePendingSheetStore((state) => state.open);
   const { pendingRows } = usePendingTransactions();
@@ -119,7 +118,21 @@ export function useHomeScreenModel(): HomeBentoContentProps {
     now.getFullYear(),
     now.getMonth(),
   );
-  const { entries: upcomingEntries, today: upcomingToday } = useUpcomingEntries();
+  const {
+    entries: upcomingEntries,
+    today: upcomingToday,
+    awaiting: upcomingAwaiting,
+  } = useUpcomingEntries();
+  // What decides which cards show and how tall they are: Home holds its first paint for these
+  // (they all feed queries the cards below use too, so waiting costs no extra requests).
+  const checklistAwaiting = useChecklistAwaiting();
+  const reportsAwaiting = isAwaitingFirstData(useReportsList());
+  const awaitingFirstData =
+    isAwaitingFirstData(homeQuery) ||
+    isAwaitingFirstData(monthSummaryQuery) ||
+    upcomingAwaiting ||
+    checklistAwaiting ||
+    reportsAwaiting;
 
   // Entries saved offline count in this month's numbers until the server has them (drawn here only, never cached).
   const pendingMonthRows = pendingInMonth(pendingRows, now.getFullYear(), now.getMonth());
@@ -269,6 +282,7 @@ export function useHomeScreenModel(): HomeBentoContentProps {
   );
 
   return {
+    awaitingFirstData,
     creditedDisplay,
     incomeValue,
     debitedDisplay,

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { type StyleProp, type ViewStyle } from "react-native";
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -10,6 +11,7 @@ import Animated, {
 
 import { skeletonPulse } from "@/constants/motion";
 import { radius } from "@/constants";
+import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { createThemedStyles } from "@/theme";
 
 type SkeletonTone = "surface" | "onPrimary";
@@ -21,9 +23,18 @@ type SkeletonBlockProps = {
 
 export function SkeletonBlock({ style, tone = "surface" }: SkeletonBlockProps) {
   const styles = useStyles();
-  const pulse = useSharedValue<number>(skeletonPulse.opacityMin);
+  const reduceMotion = useReduceMotion();
+  const pulse = useSharedValue<number>(
+    reduceMotion ? skeletonPulse.opacityStatic : skeletonPulse.opacityMin,
+  );
 
   useEffect(() => {
+    // Reduce motion: a still block, no endless pulse.
+    if (reduceMotion) {
+      cancelAnimation(pulse);
+      pulse.value = skeletonPulse.opacityStatic;
+      return;
+    }
     pulse.value = withRepeat(
       withSequence(
         withTiming(skeletonPulse.opacityMax, {
@@ -36,7 +47,7 @@ export function SkeletonBlock({ style, tone = "surface" }: SkeletonBlockProps) {
       -1,
       false,
     );
-  }, [pulse]);
+  }, [pulse, reduceMotion]);
 
   const animStyle = useAnimatedStyle(() => ({
     opacity: pulse.value,

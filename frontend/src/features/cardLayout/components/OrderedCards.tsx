@@ -1,16 +1,22 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LayoutChangeEvent } from "react-native";
 import Animated, { LinearTransition } from "react-native-reanimated";
 
 import { SkeletonBlock } from "@/components/ui";
 import { radius } from "@/constants/radius";
-import { springs } from "@/constants/motion";
+import { motion, springs } from "@/constants/motion";
 import { useReduceMotion } from "@/hooks/useReduceMotion";
 import { createThemedStyles } from "@/theme";
 
+import { sameOrder } from "../normalizeCardOrder";
+
 import { CardSlotContext } from "./CardSlot";
 
-/** Cards slide to their new place with a spring when the order changes (Done in the Arrange sheet). */
+/**
+ * Cards slide to their new place with a spring when the order changes (Done in the Arrange sheet).
+ * Only then: the transition is on the wrappers just for the length of a reorder, so cards that grow,
+ * appear or collapse while data loads never spring.
+ */
 const CARD_LAYOUT_TRANSITION = LinearTransition.springify()
   .damping(springs.smooth.damping)
   .stiffness(springs.smooth.stiffness)
@@ -33,19 +39,20 @@ export type OrderedCardsProps<T extends string> = {
 };
 
 type CardSlotProps = {
-  animated: boolean;
+  /** The layout transition is on (a reorder is under way). */
+  transition: boolean;
   onLayout?: (event: LayoutChangeEvent) => void;
   children: ReactNode;
 };
 
-/** One wrapper type for both modes (no layout transition under reduced motion), so cards never remount when the setting flips. */
-function CardSlot({ animated, onLayout, children }: CardSlotProps) {
+/** One wrapper type, with or without the transition, so cards never remount when it is armed or the motion setting flips. */
+function CardSlot({ transition, onLayout, children }: CardSlotProps) {
   const styles = useStyles();
   const [empty, setEmpty] = useState(false);
   return (
     <CardSlotContext.Provider value={setEmpty}>
       <Animated.View
-        layout={animated ? CARD_LAYOUT_TRANSITION : undefined}
+        layout={transition ? CARD_LAYOUT_TRANSITION : undefined}
         style={empty ? styles.empty : undefined}
         onLayout={onLayout}
       >
@@ -56,8 +63,15 @@ function CardSlot({ animated, onLayout, children }: CardSlotProps) {
 }
 
 /**
- * Renders a screen's cards in the user's order, each in a keyed wrapper that animates to its new
- * place (no animation under reduced motion). Renders as siblings, so the parent's `gap` spaces them.
+ * Renders a screen's cards in the user's order, each in a keyed wrapper. When the order changes
+ * after the first one is shown, the cards spring to their new places (no animation under reduced
+ * motion); other changes in size or presence are instant, except that any layout change in the
+ * ~700ms the transition stays armed after a reorder springs too. Renders as siblings, so the
+ * parent's `gap` spaces them.
+ *
+ * A reorder runs in two steps so the transition is in place before anything moves: first the
+ * wrappers get the transition while the old order is still shown, then (next frame) the new order
+ * is applied; the transition is removed again once the spring has settled.
  */
 export function OrderedCards<T extends string>({
   order,
@@ -67,6 +81,45 @@ export function OrderedCards<T extends string>({
 }: OrderedCardsProps<T>) {
   const styles = useStyles();
   const reduceMotion = useReduceMotion();
+  const [shown, setShown] = useState<readonly T[]>(order);
+  const [armed, setArmed] = useState(false);
+  const [wasReady, setWasReady] = useState(ready);
+
+  // The first order (mount, or the saved order arriving) is shown as it is, never animated.
+  if (wasReady !== ready) {
+    setWasReady(ready);
+    setShown(order);
+  }
+  const reordering = ready && wasReady && !sameOrder(shown, order);
+  if (reordering && reduceMotion) {
+    setShown(order);
+  } else if (reordering && !armed) {
+    setArmed(true);
+  }
+
+  // Armed, old order still on screen: move on to the new one in the next frame. Keyed on the order's
+  // contents, not its identity, so a parent re-render does not restart the frame.
+  const orderKey = order.join(",");
+  const latestOrder = useRef(order);
+  useEffect(() => {
+    latestOrder.current = order;
+  });
+  useEffect(() => {
+    if (!armed || !reordering || reduceMotion) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => setShown(latestOrder.current));
+    return () => cancelAnimationFrame(frame);
+  }, [armed, reordering, reduceMotion, orderKey]);
+
+  // New order on screen: switch the transition off once the cards have settled.
+  useEffect(() => {
+    if (!armed || reordering) {
+      return;
+    }
+    const timer = setTimeout(() => setArmed(false), motion.reorderSettleMs);
+    return () => clearTimeout(timer);
+  }, [armed, reordering]);
 
   if (!ready) {
     return (
@@ -80,7 +133,7 @@ export function OrderedCards<T extends string>({
 
   return (
     <>
-      {order.map((id) => {
+      {shown.map((id) => {
         const card = cards[id];
         if (card === undefined || card === null || card === false) {
           return null;
@@ -88,7 +141,7 @@ export function OrderedCards<T extends string>({
         return (
           <CardSlot
             key={id}
-            animated={!reduceMotion}
+            transition={armed && !reduceMotion}
             onLayout={onCardLayout ? (event) => onCardLayout(id, event) : undefined}
           >
             {card}

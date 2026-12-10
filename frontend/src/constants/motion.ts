@@ -15,6 +15,19 @@ import { Easing } from "react-native-reanimated";
 /** Non-spring durations (panels, fade transitions, etc.) */
 export const motion = {
   panelSlideMs: 180,
+  /** Skeleton to real content: an opacity-only fade (no movement). */
+  revealFadeMs: 180,
+  /**
+   * How long the card layout spring stays armed after the order changes, so the cards finish
+   * sliding before it is switched off (it must never fire for anything but a reorder).
+   */
+  reorderSettleMs: 700,
+} as const;
+
+/** Caps on how long the first paint of a screen may wait for its data. */
+export const loadingGate = {
+  /** Home shows its skeleton for at most this long, then shows whatever is ready. */
+  homeWaitMs: 1200,
 } as const;
 
 export const springs = {
@@ -88,6 +101,8 @@ export const skeletonPulse = {
   durationMs: 800,
   opacityMin: 0.45,
   opacityMax: 1,
+  /** Resting opacity under "reduce motion": no pulse. */
+  opacityStatic: 0.7,
 } as const;
 
 /** Auto-close radial FAB menu after idle. */

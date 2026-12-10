@@ -2,7 +2,7 @@ import { memo } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { EmptyState, emptyStateCopy, OptionalTourTarget } from "@/components/shared";
-import { SkeletonBlock } from "@/components/ui";
+import { ContentReveal, SkeletonBlock } from "@/components/ui";
 import { radius } from "@/constants/radius";
 import { spacing } from "@/constants/spacing";
 import { tourTargetIds } from "@/constants/tourTargetIds";
@@ -42,42 +42,49 @@ export const HomeRecentSection = memo(function HomeRecentSection({
       <HomeSectionHeader title="Recent transactions" onViewAll={onViewAll} />
 
       <View style={styles.card}>
-        {isLoading ? (
-          Array.from({ length: SKELETON_COUNT }, (_, i) => (
-            <View key={i}>
-              {i > 0 && <View style={styles.divider} />}
-              <View style={styles.skeletonRow}>
-                <SkeletonBlock style={styles.skeletonTile} />
-                <View style={styles.skeletonMeta}>
-                  <SkeletonBlock style={styles.skeletonPrimary} />
-                  <SkeletonBlock style={styles.skeletonSecondary} />
+        <ContentReveal
+          loading={isLoading}
+          skeleton={
+            <>
+              {Array.from({ length: SKELETON_COUNT }, (_, i) => (
+                <View key={i}>
+                  {i > 0 && <View style={styles.divider} />}
+                  <View style={styles.skeletonRow}>
+                    <SkeletonBlock style={styles.skeletonTile} />
+                    <View style={styles.skeletonMeta}>
+                      <SkeletonBlock style={styles.skeletonPrimary} />
+                      <SkeletonBlock style={styles.skeletonSecondary} />
+                    </View>
+                    <SkeletonBlock style={styles.skeletonAmount} />
+                  </View>
                 </View>
-                <SkeletonBlock style={styles.skeletonAmount} />
+              ))}
+            </>
+          }
+        >
+          {isEmpty ? (
+            <EmptyState
+              layout="inset"
+              headline={emptyStateCopy.homeRecent.headline}
+              subtext={emptyStateCopy.homeRecent.subtext}
+              actionLabel={emptyStateCopy.homeRecent.actionLabel}
+              onAction={onManualAdd}
+              secondaryActionLabel={emptyStateCopy.homeRecent.secondaryActionLabel}
+              onSecondaryAction={onVoice}
+            />
+          ) : (
+            visible.map((tx, index) => (
+              <View key={tx.id}>
+                {index > 0 && <View style={styles.divider} />}
+                <OptionalTourTarget
+                  id={index === 0 ? tourTargetIds.homeFirstTransaction : undefined}
+                >
+                  <TransactionRow transaction={tx} onPress={onTransactionPress} />
+                </OptionalTourTarget>
               </View>
-            </View>
-          ))
-        ) : isEmpty ? (
-          <EmptyState
-            layout="inset"
-            headline={emptyStateCopy.homeRecent.headline}
-            subtext={emptyStateCopy.homeRecent.subtext}
-            actionLabel={emptyStateCopy.homeRecent.actionLabel}
-            onAction={onManualAdd}
-            secondaryActionLabel={emptyStateCopy.homeRecent.secondaryActionLabel}
-            onSecondaryAction={onVoice}
-          />
-        ) : (
-          visible.map((tx, index) => (
-            <View key={tx.id}>
-              {index > 0 && <View style={styles.divider} />}
-              <OptionalTourTarget
-                id={index === 0 ? tourTargetIds.homeFirstTransaction : undefined}
-              >
-                <TransactionRow transaction={tx} onPress={onTransactionPress} />
-              </OptionalTourTarget>
-            </View>
-          ))
-        )}
+            ))
+          )}
+        </ContentReveal>
       </View>
     </View>
   );

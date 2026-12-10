@@ -3,6 +3,7 @@ export { AnimatedSparkBar } from "./AnimatedSparkBar";
 export { AppTextInput, type AppTextInputProps } from "./AppTextInput/AppTextInput";
 export { Button, type ButtonProps } from "./Button/Button";
 export { ButtonBusyContent, toBusyLabel } from "./Button/ButtonBusyContent";
+export { ContentReveal } from "./ContentReveal";
 export { FormError, type FormErrorProps } from "./FormError/FormError";
 export {
   LOTTIE_TOGGLE_HEIGHT,
